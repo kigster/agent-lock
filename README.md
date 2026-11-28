@@ -559,6 +559,7 @@ Only live claims are counted as held. `--json` gives every record its `status` a
 | `show repo <owner/name>`   | Redis: that repository's locks, and how to break one (`host/owner/name` off GitHub) | never (exit 2 when Redis does not answer)         |
 | `mine`                     | Locks held by this session and its sub-agents           | never                                             |
 | `release-all`              | Release all of those                                    | never                                             |
+| `switch-backend <store>`   | Bind this checkout to `redis` or `filesystem`           | the old store still holds this checkout's locks   |
 | `whoami`                   | The id your locks would carry, its parent, their source | never                                             |
 | `skills install`           | Copy the bundled skill into a skills directory          | a different copy, or a symlink, is there          |
 | `skills path`              | Print where the bundled skill lives                     | never                                             |
@@ -575,6 +576,7 @@ Flags:
 | `--json`       | `check`, `list`, `mine`, `whoami`                                  | Machine-readable output                                    |
 | `--enforce`    | `acquire`                                                          | Also freeze the matched files (macOS)                      |
 | `--allow-wide` | `acquire`                                                          | Let `--enforce` freeze more than 500 files                 |
+| `--discard-locks` | `switch-backend`                                               | Delete the old store's locks instead of refusing           |
 | `--into DIR`   | `skills install`                                                   | Install into `DIR`                                         |
 | `--for AGENT`  | `skills install`                                                   | `claude` means `~/.claude/skills`, else `~/.agents/skills` |
 | `--overwrite`  | `skills install`                                                   | Replace an installed copy that differs                     |
@@ -621,7 +623,7 @@ For `alock`, the store is settled in this order. A Ruby facade tries its `strate
 flowchart TB
     CMD["alock command"] --> NAMED{"Is a store named?<br/>-s, -u, AGENT_LOCK_REDIS_URL<br/>or AGENT_LOCK_BACKEND"}
     NAMED -->|yes| AGREE{"Does the tree's marker<br/>name another store?"}
-    AGREE -->|yes| MISMATCH["exit 2: mismatch"]
+    AGREE -->|yes| MISMATCH["exit 2: mismatch<br/>HINT: alock switch-backend"]
     AGREE -->|"no, or no marker yet"| USE["Use the named store.<br/>A named Redis must answer, or exit 2"]
     NAMED -->|no| MARK{"Does the tree<br/>have a marker?"}
     MARK -->|yes| BOUND["Use the marker's store"]
@@ -645,6 +647,27 @@ alock release workflow/** --redis-url redis://locks.internal:6379  # every later
 - The marker records `redis`, not which Redis. Every agent in the tree has to be given the same URL, by the flag or by `REDIS_URL`; two URLs are two stores that cannot see each other's locks.
 - A Redis URL, from the flag or the variable, beside the file store (`--locking-strategy filesystem` or `AGENT_LOCK_BACKEND=file`) exits 2.
 - `--locking-strategy redis` with no URL is Redis or fail as well: if neither `REDIS_URL` nor the local default answers, it exits 2 without claiming the tree.
+
+### Switching a checkout to the other store
+
+Releasing every lock does not move the marker. `switch-backend` does, and a mismatch error names it on its second line:
+
+```text
+ERROR: alock: this tree's locks live in file, not redis
+HINT: run 'alock switch-backend redis'
+```
+
+```bash
+alock switch-backend redis                            # exits 1 while the file store holds this checkout's locks
+alock switch-backend redis -u redis://locks.internal  # this Redis, which must answer before anything changes
+alock switch-backend filesystem --discard-locks       # delete the old store's locks, thawing what they froze, then switch
+```
+
+- A lock left in the old store would block nobody and still tell its holder it held something, so `switch-backend` refuses while any is there and lists them. Release them, `break` them, or pass `--discard-locks`. Interrupted locks count, since their notes would be lost with them.
+- The marker sits in the git common dir, so the switch applies to every worktree of the checkout. From the file store, every lock in it counts. From Redis, only the locks taken on this host in one of those worktrees: other clones and other machines keep their own markers.
+- The new store is connected to first. A Redis that does not answer exits 2 with nothing deleted and the marker unchanged.
+- A command that was waiting on the old store while the switch ran exits 2 and asks to be run again, so it never claims in a store nobody reads.
+- From Redis, a lock taken in a worktree that has since been removed is not counted and not discarded: its path is no longer one of this checkout's. `alock show repo` lists it, with the `break` command that drops it.
 
 ### One repository, many machines
 

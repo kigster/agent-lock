@@ -84,7 +84,7 @@ RSpec.describe Agent::Lock::Store, type: :checkout do
 
       with_env("AGENT_LOCK_BACKEND" => "redis") do
         expect { described_class.for(tree) }
-          .to raise_error(Agent::Lock::Store::Mismatch, /release them before switching/)
+          .to raise_error(Agent::Lock::Store::Mismatch, /live in file, not redis/)
       end
     end
   end

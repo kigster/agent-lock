@@ -5,7 +5,23 @@ module Agent
     # The base of everything this gem raises. In a file of its own so that any
     # part of the library can require it without reaching for the entry point,
     # which would require the part doing the asking.
-    class Error < StandardError; end
+    #
+    # @example
+    #   raise Agent::Lock::Error.new("this tree's locks live in file, not redis", command: "switch-backend redis")
+    class Error < StandardError
+      # The `alock` command that gets past this error, without the program
+      # name, which only the launcher knows: `alock` or `agent-lock`.
+      #
+      # @return [String, nil] e.g. `switch-backend redis`
+      attr_reader :command
+
+      # @param message [String, nil]
+      # @param command [String, nil] see {#command}
+      def initialize(message = nil, command: nil)
+        super(message)
+        @command = command
+      end
+    end
 
     # A lock operation the CLI would have explained on stderr and refused.
     #

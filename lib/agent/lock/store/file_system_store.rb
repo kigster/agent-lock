@@ -35,6 +35,16 @@ module Agent
         # @return [String] how a listing names this store
         def describe = dir
 
+        # @return [String] what the tree's backend marker says for this store
+        def backend = "file"
+
+        # Every lock here. The store sits in the git common dir, so each one
+        # was taken in a checkout that shares this tree's backend marker, a
+        # worktree removed since included.
+        #
+        # @return [Array<Record>] the locks a switch of this tree's backend strands
+        def bound = all
+
         # FNM_DOTMATCH is load-bearing. A scope like `.plans/**` slugs to a
         # filename that starts with a dot, and a plain glob skips it, so the
         # lock was written, listed nowhere, and blocked nobody. Redis matches
