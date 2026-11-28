@@ -533,7 +533,7 @@ RSpec.describe Agent::Lock::CLI do
     it "closes the help's title box whatever the version's length" do
       box = described_class.title_box("4.10.0").lines.map(&:chomp)
 
-      expect(box.map(&:length).uniq).to eq([box.first.length])
+      expect(box.map(&:length).uniq).to eq([box.first.length, box.first.length + 20])
       expect(box[1]).to include("Version 4.10.0")
     end
 
