@@ -73,12 +73,19 @@ module Agent
             raise Dry::CLI::Error, "unknown backend #{backend.inspect}, expected redis or filesystem"
           end
 
-          # A tree that never took a lock has no store to empty.
+          # A tree that never took a lock has no store to empty. Nor has one
+          # whose marker names no backend, but that is said: the name may be
+          # a typing error for a store that was never looked at.
           #
           # @param tree [Tree]
           # @param target [Store::FileSystemStore, Store::RedisStore]
           # @return [nil]
           def bind_virgin(tree, target)
+            left = Store.recorded(tree)
+            unless left.nil? || Store::BACKENDS.include?(left)
+              warn_("note: the marker named #{printable(left).inspect}, which is not a backend, " \
+                    "so no store was checked for locks")
+            end
             say("SWITCHED to #{Store.rebind(tree, target.backend)}")
             nil
           end
