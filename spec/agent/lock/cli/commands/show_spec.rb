@@ -73,6 +73,32 @@ RSpec.describe Agent::Lock::CLI::Commands::Show do
     end
   end
 
+  it "reads the checkout it runs in when no repository is named" do
+    agent_lock("acquire workflow 'cutting' -u #{url}")
+
+    command = agent_lock("show repo -u #{url}")
+
+    aggregate_failures do
+      expect(command).to have_exit_status(0)
+      expect(command.stdout).to include("workflow/**")
+    end
+  end
+
+  it "names the checkout's repository when it holds nothing" do
+    expect(agent_lock("show repo -u #{url}").stdout).to include("No locks for kigster/laser-cutter.")
+  end
+
+  it "asks for owner/name in a checkout with no origin remote" do
+    system("git", "-C", expand_path("."), "remote", "remove", "origin", out: File::NULL, err: File::NULL)
+
+    command = agent_lock("show repo -u #{url}")
+
+    aggregate_failures do
+      expect(command).not_to have_exit_status(0)
+      expect(command.stderr).to include("Pass it as owner/name")
+    end
+  end
+
   it "says when that repository holds nothing" do
     command = agent_lock("show repo kigster/laser-cutter -u #{url}")
 

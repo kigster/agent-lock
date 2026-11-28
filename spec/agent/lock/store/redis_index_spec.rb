@@ -96,4 +96,11 @@ RSpec.describe Agent::Lock::Store::RedisIndex, type: :checkout do
 
     expect(facade.show_repo("kigster/laser-cutter", redis_url: url).map { |lock| lock.record.scope }).to eq(["docs/**"])
   end
+
+  it "reads the checkout the facade is pointed at when no repository is named" do
+    plant(checkout, "git@github.com:kigster/laser-cutter.git", "docs/**", "rey")
+    facade = Agent::Lock::Facade.new(strategies: %w[file])
+
+    expect(facade.show_repo(dir: checkout, redis_url: url).map { |lock| lock.record.scope }).to eq(["docs/**"])
+  end
 end

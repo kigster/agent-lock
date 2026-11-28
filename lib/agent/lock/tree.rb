@@ -61,9 +61,14 @@ module Agent
       # even without a remote; and only outside git, the path.
       #
       # @return [String]
-      def repo
-        @repo ||= self.class.normalize_remote(git("config", "--get", "remote.origin.url")) ||
-                  root_commit || root
+      def repo = @repo ||= origin || root_commit || root
+
+      # @return [String, nil] the origin remote as `host/owner/name`, nil when
+      #   the checkout has no origin or is not in git
+      def origin
+        return @origin if defined?(@origin)
+
+        @origin = self.class.normalize_remote(git("config", "--get", "remote.origin.url"))
       end
 
       # @return [String, nil] the branch checked out, nil on a detached HEAD
@@ -95,6 +100,14 @@ module Agent
         name = "unknown" if name.empty?
         name.gsub(%r{[^A-Za-z0-9._/-]}, "-")
       end
+
+      # {#redis_slug}, but only when it names a repository somebody could type.
+      # Without an origin the slug is a root commit or a path, which no other
+      # clone is filed under by name.
+      #
+      # @return [String, nil] `owner/name` on GitHub, `host/owner/name`
+      #   elsewhere, nil without an origin remote
+      def origin_slug = origin && redis_slug
 
       class << self
         # One definition, shared with Record, so that a lock read back from

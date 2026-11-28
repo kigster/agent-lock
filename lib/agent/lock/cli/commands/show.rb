@@ -110,18 +110,23 @@ module Agent
           end
         end
 
-        # `alock show repo owner/name`.
+        # `alock show repo [owner/name]`.
         class ShowRepo < Show
           desc "Redis: the locks held on one repository"
 
-          argument :repo, required: true, desc: "owner/name on GitHub, host/owner/name on any other forge"
+          argument :repo, required: false,
+                          desc: "owner/name on GitHub, host/owner/name on any other forge " \
+                                "(default: the origin remote of the checkout you are in)"
 
-          example ["kigster/laser-cutter", "gitlab.com/kigster/laser-cutter"]
+          example ["", "kigster/laser-cutter", "gitlab.com/kigster/laser-cutter"]
 
-          # @param repo [String]
+          # @param repo [String, nil] nil or blank for the checkout this runs in
           # @param options [Hash] `:redis_url`
           # @return [void]
-          def call(repo:, **options)
+          # @raise [Error] when no repository is named and the current
+          #   directory is in no checkout with an origin remote
+          def call(repo: nil, **options)
+            repo = Store::RedisIndex.slug_for if repo.to_s.strip.empty?
             locks = index(options).locks(repo)
             rows = locks.map { |lock| row(lock.record) }
             table(rows, header: %w[Scope Holder Held Alive Release], empty: "No locks for #{repo}.")
