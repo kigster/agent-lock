@@ -46,12 +46,18 @@ module Agent
 
           private
 
+          # Only a `-u` typed beside `filesystem` contradicts it. The
+          # environment's URL is the Redis to switch to when the target is
+          # redis, and otherwise names the store being left: a dispatcher
+          # exports it for every agent it starts, and checked against the
+          # file store here it kept all of them from ever running this.
+          #
           # @param tree [Tree]
           # @param backend [String] as typed
           # @param url [String, nil] `--redis-url` as typed
           # @return [Store::FileSystemStore, Store::RedisStore] connected
           # @raise [Dry::CLI::Error] for a backend that is not one, or an empty URL
-          # @raise [Store::Mismatch] for a Redis URL beside the file store
+          # @raise [Store::Mismatch] for a Redis URL typed beside the file store
           # @raise [Store::Unreachable] when the Redis named does not answer
           def target_store(tree, backend, url)
             url = url&.strip
@@ -59,9 +65,8 @@ module Agent
             raise Dry::CLI::Error, "--redis-url is empty" if url && url.empty?
 
             name = canonical(backend)
-            named = url || Store.named_redis_url
-            Store.requested_backend(name, url, named)
-            Store.build(name, tree, redis_url: named)
+            Store.requested_backend(name, url, url)
+            Store.build(name, tree, redis_url: url || Store.named_redis_url)
           end
 
           # @param backend [String]

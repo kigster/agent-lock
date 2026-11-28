@@ -273,4 +273,87 @@ RSpec.describe Agent::Lock::CLI::Commands::SwitchBackend do
       expect([command.exit_status, command.stderr]).to match([2, /--redis-url is empty/])
     end
   end
+
+  # A dispatcher exports the variable for every agent it starts. Beside
+  # `filesystem` it was taken for the target's URL and refused, so none of
+  # those agents could run this command at all.
+  describe "AGENT_LOCK_REDIS_URL beside filesystem" do
+    let(:gone) { "redis://127.0.0.1:1/15" }
+
+    it "is not a contradiction on a virgin tree" do
+      set_environment_variable("AGENT_LOCK_REDIS_URL", gone)
+
+      command = agent_lock("switch-backend filesystem")
+
+      expect([command.exit_status, command.stdout.strip, bound_to]).to eq([0, "SWITCHED to file", "file"])
+    end
+
+    it "is not one on a tree that is already on file" do
+      agent_lock("acquire workflow -s filesystem")
+      set_environment_variable("AGENT_LOCK_REDIS_URL", gone)
+
+      command = agent_lock("switch-backend filesystem")
+
+      expect([command.exit_status, command.stdout.strip]).to eq([0, "ALREADY file"])
+    end
+
+    it "leaves a -u typed beside filesystem the contradiction it was" do
+      set_environment_variable("AGENT_LOCK_REDIS_URL", gone)
+
+      command = agent_lock("switch-backend filesystem -u #{url}")
+
+      expect([command.exit_status, command.stderr]).to match([2, /does not go with the file backend/])
+    end
+
+    it "still names the Redis to switch to when the target is redis" do
+      agent_lock("acquire workflow -s filesystem")
+      agent_lock("release workflow -s filesystem")
+      set_environment_variable("AGENT_LOCK_REDIS_URL", gone)
+
+      command = agent_lock("switch-backend redis")
+
+      expect([command.exit_status, command.stderr, bound_to]).to match([2, /cannot use Redis at #{gone}/, "file"])
+    end
+
+    # The search is sent to a dead port, so only the variable can reach the
+    # Redis these locks are in.
+    context "when it names the Redis being left" do
+      before do
+        skip "no Redis on #{url}" unless redis_up
+        agent_lock("acquire workflow -u #{url}")
+        Agent::Lock::Store::RedisStore.reset!
+        allow(Agent::Lock::Store::RedisStore).to receive(:candidate_urls).and_return([gone])
+        set_environment_variable("AGENT_LOCK_REDIS_URL", url)
+      end
+
+      after { Agent::Lock::Store::RedisStore.reset! }
+
+      it "reaches the old store through it, and refuses while that holds locks" do
+        command = agent_lock("switch-backend filesystem")
+
+        aggregate_failures do
+          expect([command.exit_status, bound_to]).to eq([1, "redis"])
+          expect(command.stderr).to include("REFUSED: 1 lock(s) still live in redis")
+        end
+      end
+
+      it "moves the tree once they are released" do
+        agent_lock("release workflow")
+
+        command = agent_lock("switch-backend filesystem")
+
+        expect([command.exit_status, command.stdout.strip, bound_to]).to eq([0, "SWITCHED redis -> file", "file"])
+      end
+
+      it "deletes them with --discard-locks" do
+        command = agent_lock("switch-backend filesystem --discard-locks")
+
+        aggregate_failures do
+          expect([command.exit_status, bound_to]).to eq([0, "file"])
+          expect(command.stderr).to include("DISCARDED workflow/**, held by test-agent")
+          expect(Redis.new(url: url).keys("*")).to be_empty
+        end
+      end
+    end
+  end
 end
