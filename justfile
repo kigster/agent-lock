@@ -115,10 +115,14 @@ publish otp="": build
     echo "published {{ gem_name }} {{ version }} → {{ gem_url }}"
     open "{{ gem_url }}" 2>/dev/null || xdg-open "{{ gem_url }}" 2>/dev/null || true
 
-# Tag v{{ version }}, publish the GH release, & refresh the Homebrew tap.
+# Only this version's tag is pushed, and without -f: `--tags` sent every local
+# tag, and a forced push silently moved a tag that already marks a published
+# gem. Re-running on the same commit still passes; a moved tag is rejected.
+#
+# Tag v{{ version }}, push that tag, and publish the GitHub release
 release:
     git fetch --tags
     git tag -f "v{{ version }}"
-    git push -f --tags
+    git push {{ repo }} "v{{ version }}"
     gh release delete -y "v{{ version }}" --repo {{ repo }} 2>/dev/null || true
     gh release create "v{{ version }}" --generate-notes --repo {{ repo }}
