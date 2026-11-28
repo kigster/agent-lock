@@ -13,19 +13,6 @@ require "coverage/badge"
 REPO_ROOT = File.expand_path("../", __dir__)
 BADGE_DIR = File.join(REPO_ROOT, "docs", "badges")
 
-have_local_redis = `(echo info | redis-cli -u redis://127.0.0.1:6379/ 2>&1 | \
-  egrep -q redis_version && echo 1 || echo 0) | tr -d '\n'`
-
-# Never use remote Redis for testing
-if have_local_redis == "1"
-  ENV["REDIS_URL"] = "redis://127.0.0.1:6379/"
-  warn "Using local Redis: #{ENV.fetch("REDIS_URL", nil)}"
-elsif ENV["REDIS_URL"]
-  warn "Using external Redis: #{ENV["REDIS_URL"]}"
-else
-  warn "No Redis found, using file system"
-end
-
 SimpleCov.start do
   # `cover` (replacing the deprecated `track_files`) is what makes the number
   # mean anything: without it SimpleCov only counts files some example happened
@@ -62,6 +49,18 @@ require "rspec/its"
 
 Dir[File.join(__dir__, "support", "**", "*.rb")].each { |file| require file }
 
+# Never use an ambient Redis for testing. An exported REDIS_URL is usually
+# another project's, set by its .envrc, and it used to be kept whenever no
+# local Redis answered; when one did, the suite pointed itself at database 0,
+# where the developer's real locks live, and a 20-process race wrote its
+# records and mutexes there. Pinned for the whole process rather than per
+# example, because Aruba copies the environment before any example hook
+# runs. AGENT_LOCK_REDIS_URL goes for the same reason: it names the one Redis
+# to use with no fallback, so a dispatcher's own would send every example on
+# the redis backend there.
+ENV["REDIS_URL"] = RedisHelpers::TEST_REDIS_URL
+ENV.delete("AGENT_LOCK_REDIS_URL")
+
 RSpec.configure do |config|
   config.example_status_persistence_file_path = ".rspec_status"
   config.disable_monkey_patching!
@@ -81,16 +80,12 @@ RSpec.configure do |config|
   # AGENT_LOCK_TEST_BACKEND runs the whole suite against the other backend
   # instead: `AGENT_LOCK_TEST_BACKEND=redis bundle exec rspec`, which is how
   # CI proves the business logic in Manager and the CLI, not just each
-  # store's own contract spec, holds up against Redis too. Pinned to
-  # RedisHelpers::TEST_REDIS_URL rather than deferring to whatever REDIS_URL
-  # happens to be set in the shell this runs in, since this suite gets to
-  # decide what it flushes and nothing else does.
+  # store's own contract spec, holds up against Redis too. Which Redis that
+  # is was settled above, for both backends: REDIS_URL is already
+  # RedisHelpers::TEST_REDIS_URL, since this suite gets to decide what it
+  # flushes and nothing in the shell does.
   config.around do |example|
-    backend = ENV.fetch("AGENT_LOCK_TEST_BACKEND", "file")
-    overrides = { "AGENT_LOCK_BACKEND" => backend }
-    overrides["REDIS_URL"] = RedisHelpers::TEST_REDIS_URL if backend == "redis"
-
-    with_env(overrides) { example.run }
+    with_env("AGENT_LOCK_BACKEND" => ENV.fetch("AGENT_LOCK_TEST_BACKEND", "file")) { example.run }
   end
 
   config.before do
