@@ -264,15 +264,20 @@ module Agent
       # @raise [Store::Unreachable] when Redis does not answer
       def show_repos(redis_url: nil) = Store::RedisIndex.open(redis_url).repos
 
-      # `alock show repo owner/name`. Redis only, same as {#show_repos}.
+      # `alock show repo [owner/name]`. Redis only, same as {#show_repos}.
       #
-      # @param repo [String] `owner/name`, `github.com/owner/name`, or
-      #   `host/owner/name` on another forge
+      # @param repo [String, nil] `owner/name`, `github.com/owner/name`, or
+      #   `host/owner/name` on another forge; nil for the checkout `dir` is in
+      # @param dir [String] the checkout whose origin remote names the
+      #   repository when `repo` is nil
       # @param redis_url [String, nil]
       # @return [Array<Store::RedisIndex::Lock>]
-      # @raise [Error] when `repo` is a bare name
+      # @raise [Error] when `repo` is a bare name, or is nil and `dir` is in
+      #   no checkout with an origin remote
       # @raise [Store::Unreachable] when Redis does not answer
-      def show_repo(repo, redis_url: nil) = Store::RedisIndex.open(redis_url).locks(repo)
+      def show_repo(repo = nil, dir: Dir.pwd, redis_url: nil)
+        Store::RedisIndex.open(redis_url).locks(repo || Store::RedisIndex.slug_for(dir))
+      end
 
       private
 

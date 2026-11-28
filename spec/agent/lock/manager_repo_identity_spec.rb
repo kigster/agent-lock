@@ -94,6 +94,16 @@ RSpec.describe Agent::Lock::Manager, type: :checkout do
       expect(described_class.for(other).redis_slug).to eq("gitlab.com/example/widgets")
     end
 
+    it "offers that label as the repository's name only when there is an origin" do
+      other = checkout_at(File.join(base, "gitlab"), origin: "git@gitlab.com:example/widgets.git")
+      bare = checkout_at(File.join(base, "no-origin"), origin: nil)
+
+      aggregate_failures do
+        expect(described_class.for(other).origin_slug).to eq("gitlab.com/example/widgets")
+        expect(described_class.for(bare).origin_slug).to be_nil
+      end
+    end
+
     it "keys them alike on one branch" do
       expect(described_class.for(one).lock_key).to eq("github.com/example/widgets@main")
     end

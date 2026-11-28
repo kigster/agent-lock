@@ -69,6 +69,18 @@ module Agent
                        "or host/owner/name for a forge other than GitHub"
         end
 
+        # The repository `show repo` reads when none is named: the origin
+        # remote of the checkout `dir` is in.
+        #
+        # @param dir [String] a directory inside a checkout
+        # @return [String] `owner/name`, or `host/owner/name` off GitHub
+        # @raise [Error] when `dir` is in no checkout with an origin remote
+        def self.slug_for(dir = Dir.pwd)
+          Tree.for(dir).origin_slug ||
+            raise(Error, "no repository named, and #{dir} is not in a checkout with an origin remote. " \
+                         "Pass it as owner/name")
+        end
+
         # @param bytes [Integer, nil]
         # @return [String]
         def self.format_bytes(bytes)
