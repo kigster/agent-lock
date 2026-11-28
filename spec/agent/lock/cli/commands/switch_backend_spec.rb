@@ -274,6 +274,90 @@ RSpec.describe Agent::Lock::CLI::Commands::SwitchBackend do
     end
   end
 
+  # A laptop whose Redis was uninstalled, or a shared one that is gone: the
+  # old store was built before anything else, so the command that exists to
+  # move the marker raised, and the marker had to be deleted by hand.
+  describe "a checkout bound to a Redis that no longer answers" do
+    # A dead port, and a password to prove it is never printed.
+    let(:gone) { "redis://luke:s3cret@127.0.0.1:1/15" }
+    let(:masked) { "redis://***@127.0.0.1:1/15" }
+
+    # The search keeps the first client that answered, for the whole process:
+    # one left by an earlier example would answer for the dead port.
+    before do
+      Agent::Lock::Store::RedisStore.reset!
+      FileUtils.mkdir_p(File.dirname(marker))
+      File.write(marker, "redis\n")
+      set_environment_variable("AGENT_LOCK_REDIS_URL", gone)
+    end
+
+    after { Agent::Lock::Store::RedisStore.reset! }
+
+    it "is still refused without --discard-locks, which the error names as the way out" do
+      command = run_as("alock", "switch-backend filesystem")
+
+      aggregate_failures do
+        expect([command.exit_status, command.stdout, bound_to]).to eq([2, "", "redis"])
+        expect(command.stderr.lines.map(&:chomp)).to match(
+          [/\AERROR: alock: cannot use Redis at #{Regexp.escape(masked)}: .+, so this checkout's locks there cannot/,
+           "HINT: run 'alock switch-backend file --discard-locks'"]
+        )
+        expect(command.stderr).not_to include("s3cret")
+      end
+    end
+
+    it "is left with --discard-locks, saying which Redis was not read" do
+      command = agent_lock("switch-backend filesystem --discard-locks")
+
+      aggregate_failures do
+        expect([command.exit_status, command.stdout.strip, bound_to]).to eq([0, "SWITCHED redis -> file", "file"])
+        expect(command.stderr).to match(/\Anote: cannot use Redis at #{Regexp.escape(masked)}: .+ were not deleted/)
+        expect(command.stderr).not_to include("s3cret")
+      end
+    end
+
+    it "lets the next command take a lock in the file store" do
+      agent_lock("switch-backend filesystem --discard-locks")
+      delete_environment_variable("AGENT_LOCK_REDIS_URL")
+
+      command = agent_lock("acquire docs")
+
+      expect([command.exit_status, Dir.glob(expand_path(".git/agent-locks/*.lock.md")).size]).to eq([0, 1])
+    end
+
+    it "is left when the Redis was looked for and not named, saying where" do
+      delete_environment_variable("AGENT_LOCK_REDIS_URL")
+      allow(Agent::Lock::Store::RedisStore).to receive(:candidate_urls).and_return([gone])
+
+      command = agent_lock("switch-backend filesystem --discard-locks")
+
+      aggregate_failures do
+        expect([command.exit_status, bound_to]).to eq([0, "file"])
+        expect(command.stderr).to include("note: no Redis answered on #{masked}")
+        expect(command.stderr).not_to include("s3cret")
+      end
+    end
+
+    it "stays where it is when it is sent to a Redis, since that one has to answer" do
+      command = agent_lock("switch-backend redis --discard-locks")
+
+      expect([command.exit_status, bound_to]).to eq([2, "redis"])
+    end
+
+    it "is told it is already on redis, and not to discard anything, when sent to one that answers" do
+      skip "no Redis on #{url}" unless redis_up
+      delete_environment_variable("AGENT_LOCK_REDIS_URL")
+      allow(Agent::Lock::Store::RedisStore).to receive(:candidate_urls).and_return([gone])
+
+      command = agent_lock("switch-backend redis -u #{url}")
+
+      aggregate_failures do
+        expect([command.exit_status, command.stdout.strip, bound_to]).to eq([0, "ALREADY redis", "redis"])
+        expect(command.stderr).not_to include("--discard-locks")
+      end
+    end
+  end
+
   # A dispatcher exports the variable for every agent it starts. Beside
   # `filesystem` it was taken for the target's URL and refused, so none of
   # those agents could run this command at all.
