@@ -443,19 +443,24 @@ RSpec.describe Agent::Lock::Facade, type: :checkout do
   end
 
   describe "a host that dies holding a lock" do
+    # @return [Process::Status] a success only when the child took the lock
     def acquire_in_child(holder)
       pid = fork do
-        described_class.new(strategies: %w[file], agent_id: "crashed-host", holder:)
-                       .acquire("workflow/**", dir: checkout)
-        exit!(0)
+        taken = described_class.new(strategies: %w[file], agent_id: "crashed-host", holder:)
+                               .acquire("workflow/**", dir: checkout)
+        exit!(taken.status == :acquired ? 0 : 1)
+      rescue StandardError
+        exit!(1)
       end
-      Process.wait(pid)
+      Process.wait2(pid).last
     end
 
+    # A child that raised before acquiring leaves the scope free as well, so
+    # its exit status is half of the claim.
     it "is reaped, since the lock named the host itself" do
-      acquire_in_child(:process)
+      child = acquire_in_child(:process)
 
-      expect(facade.check("workflow/**", dir: checkout).status).to eq(:free)
+      expect([child.success?, facade.check("workflow/**", dir: checkout).status]).to eq([true, :free])
     end
 
     it "is not reaped with holder: :session while the host's parent lives" do
