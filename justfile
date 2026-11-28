@@ -53,8 +53,8 @@ ci: lint test-coverage
 
 alias check-all := ci
 
+# Delete .DS_Store files and empty tmp/
 clean:
-    #!/usr/bin/env bash
     @find . -name .DS_Store -delete -print || true
     @rm -rf tmp/*
 
