@@ -107,7 +107,7 @@ publish otp="": build
         {{ rbenv }} gem push "{{ gem_file }}" --otp "${otp}"
     else
         echo "rubygems: no OTP available — gem push will prompt if 2FA is required."
-        {{ rbenv }} gem push "{{ gem_file }}" --no-document
+        {{ rbenv }} gem push "{{ gem_file }}"
     fi
 
     # Only reachable when the push succeeded: `set -e` aborts the recipe on a
