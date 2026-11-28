@@ -1,5 +1,6 @@
 # frozen_string_literal: true
 
+require "socket"
 require "tmpdir"
 
 RSpec.describe Agent::Lock::Facade, type: :checkout do
@@ -44,10 +45,16 @@ RSpec.describe Agent::Lock::Facade, type: :checkout do
       expect(built.backend_name).to eq("file")
     end
 
+    # A listener, not a dead port: "file" is also the answer when Redis is
+    # tried first and refuses, so only something that sees the attempt can
+    # tell the two orders apart.
     it "does not try redis when file comes first" do
-      built = described_class.new(strategies: %w[file redis], redis_url: "redis://127.0.0.1:1")
+      listener = TCPServer.new("127.0.0.1", 0)
+      built = described_class.new(strategies: %w[file redis], redis_url: "redis://127.0.0.1:#{listener.addr[1]}")
 
-      expect(built.backend_name).to eq("file")
+      expect([built.backend_name, listener.accept_nonblock(exception: false)]).to eq(["file", :wait_readable])
+    ensure
+      listener&.close
     end
 
     it "raises when redis is required and does not answer" do
