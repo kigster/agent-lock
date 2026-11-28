@@ -520,17 +520,19 @@ RSpec.describe Agent::Lock::Facade, type: :checkout do
       expect(outcomes.count(:refused)).to eq(7)
     end
 
-    # Each list reaps, so every thread rewrites the same orphaned record. A
-    # temp file named after the pid alone was shared by all of them, and
-    # every rename but the first raised Errno::ENOENT.
-    it "lets many threads reap the same orphan at once without raising" do
+    # Each list reaps inside the store mutex, so one thread orphans the
+    # record and the rest find it done: nothing here rewrites one record
+    # from two threads. The temp file name that used to break under that is
+    # covered where it can still happen, in file_system_store_spec's #update.
+    it "lets many threads list a dead holder's lock at once, orphaned with its notes" do
       facade.acquire("workflow/**", "half done", dir: checkout)
       facade.note("workflow/**", "stopped midway", dir: checkout)
       kill_holder(facade)
 
       errors = in_threads(8, 10) { facade.list(dir: checkout) }
+      left = facade.list(dir: checkout).records.map { |record| [record.status, record.intent] }
 
-      expect(errors).to be_empty
+      expect([errors, left]).to match([[], [["orphaned", /stopped midway/]]])
     end
 
     # A note is a read and a write; outside the store mutex, two threads
