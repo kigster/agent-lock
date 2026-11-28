@@ -531,9 +531,11 @@ RSpec.describe Agent::Lock::CLI do
     end
 
     it "closes the help's title box whatever the version's length" do
-      box = described_class.title_box("4.10.0").lines.map(&:chomp)
+      # Colour codes are stripped before measuring: Pastel colours the middle
+      # line in a terminal and not in CI, and the box must close in both.
+      box = described_class.title_box("4.10.0").lines.map { |line| line.chomp.gsub(/\e\[[\d;]*m/, "") }
 
-      expect(box.map(&:length).uniq).to eq([box.first.length, box.first.length + 20])
+      expect(box.map(&:length).uniq).to eq([box.first.length])
       expect(box[1]).to include("Version 4.10.0")
     end
 
