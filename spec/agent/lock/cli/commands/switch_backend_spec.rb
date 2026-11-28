@@ -440,4 +440,38 @@ RSpec.describe Agent::Lock::CLI::Commands::SwitchBackend do
       end
     end
   end
+
+  # The same marker, met by any other command. It was refused with the name
+  # and nothing more, though this command is the way out of it.
+  describe "the error for a marker that names no backend" do
+    before do
+      FileUtils.mkdir_p(File.dirname(marker))
+      File.write(marker, "bogus\e[2J\n")
+    end
+
+    it "says where the name was read, and names the command that gets past it" do
+      command = run_as("alock", "list")
+
+      aggregate_failures do
+        expect(command).to have_exit_status(2)
+        expect(command.stderr.lines.map(&:chomp)).to match(
+          [%r{\AERROR: alock: unknown backend "bogus\\e\[2J" in .+/agent-locks/backend, expected file or redis},
+           "HINT: run 'alock switch-backend file'"]
+        )
+        expect(command.stderr).not_to include("\e")
+      end
+    end
+
+    it "offers the backend the caller asked for, when there is one" do
+      command = run_as("alock", "list -s redis")
+
+      expect([command.exit_status, command.stderr.lines.last]).to eq([2, "HINT: run 'alock switch-backend redis'\n"])
+    end
+
+    it "offers a command that works" do
+      agent_lock("switch-backend file")
+
+      expect(agent_lock("list")).to have_exit_status(0)
+    end
+  end
 end

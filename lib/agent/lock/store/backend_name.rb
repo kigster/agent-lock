@@ -37,6 +37,25 @@ module Agent
         # @return [String, nil] what {VARIABLE} asks for; nil when it is unset or blank
         # @raise [Mismatch] when it names no backend
         def from_environment = canonical(ENV.fetch(VARIABLE, nil), VARIABLE)
+
+        # What a tree's marker holds, as long as that is a backend. A marker
+        # an older `alock` wrote from a mistyped {VARIABLE} was refused by
+        # every command with the name and nothing more, though
+        # `switch-backend` rebinds such a tree: so that command is offered,
+        # with the file store unless the caller asked for redis, since file
+        # needs nothing to answer.
+        #
+        # @param name [String, nil] what the marker holds; nil for a virgin tree
+        # @param path [String] the marker, said when the name is refused
+        # @param offer [String, nil] "file" or "redis", the backend the caller asked for
+        # @return [String, nil] `name`
+        # @raise [Mismatch] when it names no backend
+        def marked(name, path, offer: nil)
+          return name if name.nil? || BACKENDS.include?(name)
+
+          raise Mismatch.new("unknown backend #{name.inspect} in #{path}, expected file or redis",
+                             command: "switch-backend #{offer || "file"}")
+        end
       end
     end
   end
