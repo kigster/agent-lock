@@ -110,14 +110,21 @@ module Agent
       # before its siblings can see it there; to the child, that scope is
       # :free to claim.
       #
+      # Nor does a narrower lock of this session's own, which is the line
+      # `acquire` draws: holding `lib/a.rb` and asking about `lib/**` answered
+      # :mine while `acquire 'lib/**'` wrote a new lock, so the asker wrote
+      # to files nobody had claimed. Only a lock that contains the whole
+      # scope is :mine; anything less is :free, still to be claimed.
+      #
       # @param path [String]
-      # @return [Result] :held, :mine or :free
+      # @return [Result] :held, :mine with this session's locks that contain
+      #   the scope, or :free
       def check(path)
         scope = Scope.parse(path, tree: tree)
         blocking, family = after_reap { conflicts(scope).partition { |record| record.blocks?(identity) } }
         return result(:held, blocking) if blocking.any?
 
-        own = family.select { |record| record.held_by?(identity) }
+        own = covering(scope, family.select { |record| record.held_by?(identity) })
         own.any? ? result(:mine, own) : result(:free, [])
       end
 
