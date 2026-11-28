@@ -10,6 +10,92 @@ RSpec.describe Agent::Lock::Tree, type: :checkout do
 
   its(:root) { is_expected.to eq(checkout) }
 
+  describe ".normalize_remote" do
+    # Every way git lets a remote be spelled. Only the ones that open with a
+    # scheme can carry a port: in the scp form whatever follows the colon is
+    # the path, digits or not.
+    let(:forms) do
+      [
+        "%<host>s:%<path>s",
+        "git@%<host>s:%<path>s",
+        "ssh://%<host>s/%<path>s",
+        "ssh://git@%<host>s/%<path>s",
+        "ssh://%<host>s:22/%<path>s",
+        "ssh://git@%<host>s:22/%<path>s",
+        "https://%<host>s/%<path>s",
+        "https://agent-a@%<host>s/%<path>s",
+        "https://%<host>s:8443/%<path>s",
+        "https://agent-a@%<host>s:8443/%<path>s",
+        "git://%<host>s/%<path>s",
+        "git://%<host>s:9418/%<path>s"
+      ]
+    end
+    let(:endings) { ["", ".git", "/", ".git/"] }
+
+    # @param host [String]
+    # @param path [String] owner and name, with any groups between them
+    # @return [Hash{String => String}] each spelling of that repository, and
+    #   what it was read as
+    def readings(host, path)
+      forms.product(endings).to_h do |form, ending|
+        url = format(form, host: host, path: path) + ending
+        [url, described_class.normalize_remote(url)]
+      end
+    end
+
+    # An owner or a group that is all digits is legal on GitHub, and is how a
+    # self-hosted GitLab spells a group or user id. One example covers the 48
+    # spellings of a repository, since every example here pays for a checkout;
+    # a failure prints the ones that were misread.
+    {
+      "github.com" => %w[acme/app 123/app acme/2048 123/456],
+      "gitlab.example.com" => %w[acme/platform/app acme/platform/backend/app 42/app 42/7/app acme/42/app]
+    }.each do |host, paths|
+      paths.each do |path|
+        it "reads every spelling of #{host}/#{path} alike" do
+          read = readings(host, path)
+
+          expect(read).to eq(read.transform_values { "#{host}/#{path}" })
+        end
+      end
+    end
+
+    # The same digits on either side of the one distinction that matters, and
+    # the spellings the table above has no column for.
+    {
+      "ssh://git@git.example.com:2222/app.git" => "git.example.com/app",
+      "git@git.example.com:2222/app.git" => "git.example.com/2222/app",
+      "ssh://git@git.example.com:2222/2222/app.git" => "git.example.com/2222/app",
+      "ssh://git@github.com:/acme/app.git" => "github.com/acme/app",
+      "git@github.com:/acme/app.git" => "github.com/acme/app",
+      "git@github.com:app.git" => "github.com/app",
+      "git@github.com:123" => "github.com/123",
+      "/srv/git/app.git" => "/srv/git/app",
+      "file:///srv/git/123/app.git" => "/srv/git/123/app"
+    }.each do |url, expected|
+      it "reads #{url} as #{expected}" do
+        expect(described_class.normalize_remote(url)).to eq(expected)
+      end
+    end
+
+    # The owner used to be read as a port and dropped over SSH, so the two
+    # clones of one repository kept their locks in two places, and every
+    # numeric owner's `app` on a host shared one.
+    it "names a numeric-owner repository alike over SSH and over HTTPS" do
+      expect(described_class.normalize_remote("git@github.com:123/app.git"))
+        .to eq(described_class.normalize_remote("https://github.com/123/app"))
+    end
+
+    it "keeps two numeric owners of one repository name apart over SSH" do
+      expect(described_class.normalize_remote("git@github.com:123/app.git"))
+        .not_to eq(described_class.normalize_remote("git@github.com:456/app.git"))
+    end
+
+    it "has nothing to say about a blank remote" do
+      expect(described_class.normalize_remote("  ")).to be_nil
+    end
+  end
+
   describe "#relative" do
     it "takes a path typed from the root as it is" do
       expect(standing.relative("workflow/lib/cli.rb")).to eq("workflow/lib/cli.rb")

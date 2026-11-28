@@ -109,6 +109,11 @@ module Agent
       #   elsewhere, nil without an origin remote
       def origin_slug = origin && redis_slug
 
+      # What a remote URL opens with, `ssh://` or `https://`, and an scp-style
+      # remote (`git@host:path`) does not.
+      SCHEME = %r{\A[a-z][a-z0-9+.-]*://}i
+      private_constant :SCHEME
+
       class << self
         # One definition, shared with Record, so that a lock read back from
         # the store is compared on exactly the terms it was written on.
@@ -128,16 +133,24 @@ module Agent
         # `git@github.com:a/b.git`, `ssh://git@github.com:22/a/b`, and
         # `https://user@github.com/a/b.git` all come out as `github.com/a/b`.
         #
+        # Only a URL that starts with a scheme can carry a port. In the scp
+        # form, `[user@]host:path`, whatever follows the colon is the path:
+        # the port used to be stripped from both, so `git@github.com:123/app`
+        # lost its all-digit owner, stopped agreeing with
+        # `https://github.com/123/app`, and shared one name with every other
+        # numeric owner's `app` on that host.
+        #
         # @param url [String, nil]
         # @return [String, nil]
         def normalize_remote(url)
           text = url.to_s.strip
           return nil if text.empty?
 
-          text = text.sub(%r{\A[a-z][a-z0-9+.-]*://}i, "") # scheme
-          text = text.sub(%r{\A[^@/]*@}, "")               # user
-          text = text.sub(%r{\A([^/:]+):\d*/}, '\1/')      # port
-          text = text.sub(%r{\A([^/:]+):(?!/)}, '\1/')     # scp-style host:path
+          url_form = text.match?(SCHEME)
+          text = text.sub(SCHEME, "")
+          text = text.sub(%r{\A[^@/]*@}, "")                       # user
+          text = text.sub(%r{\A([^/:]+):\d*/}, '\1/') if url_form  # port, which only a URL has
+          text = text.sub(%r{\A([^/:]+):/?}, '\1/')                # scp-style host:path
           text = text.delete_suffix("/").delete_suffix(".git").delete_suffix("/")
           host, path = text.split("/", 2)
           path ? "#{host.downcase}/#{path}" : text
