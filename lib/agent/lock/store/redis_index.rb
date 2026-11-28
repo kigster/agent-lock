@@ -124,7 +124,7 @@ module Agent
           here = record.host.nil? || record.host == Socket.gethostname
           return "unknown" unless here && record.pid
 
-          ProcessInfo.alive?(record.pid, started: record.started) ? "yes" : "no"
+          record.alive? ? "yes" : "no"
         end
 
         private

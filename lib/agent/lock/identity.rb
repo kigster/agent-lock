@@ -135,7 +135,7 @@ module Agent
       # @return [Hash{Symbol => Object}]
       def evidence
         pid = @liveness_pid || (session_pid unless @session_name)
-        { pid: pid, started: ProcessInfo.started_at(pid), host: Socket.gethostname }
+        { pid: pid, started_at: ProcessInfo.started_at(pid), host: Socket.gethostname }
       end
 
       private
