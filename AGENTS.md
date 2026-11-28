@@ -12,12 +12,12 @@ redis_version:8.8.0 # success
 # when redis is not running, it return this:
 Could not connect to Redis at 127.0.0.1:6379: Connection refused 
 
-# default backend (redis) if it's available
-AGENT_LOCK_TEST_BACKEND=redis
-bundle exec rspec                                
+# the suite's default backend, the file store (a bare `bundle exec rspec` is the same run)
+AGENT_LOCK_TEST_BACKEND=file bundle exec rspec
 
-# same suite, against (file-system) locking
-AGENT_LOCK_TEST_BACKEND=file bundle exec rspec   
+# same suite, against Redis. The variable goes on the same line as the command:
+# on a line of its own it is a shell variable rspec never sees, and both runs use the file store
+AGENT_LOCK_TEST_BACKEND=redis bundle exec rspec
 
 # lint
 bundle exec rubocop
@@ -37,7 +37,7 @@ Redis-backed tests use a fixed test database (`RedisHelpers::TEST_REDIS_URL`, `s
 
 ## Naming: `FileSystemStore` / `RedisStore`, not `FileSystem` / `Redis`
 
-The two backend classes are named with a `Store` suffix (`Agent::Lock::Store::FileSystemStore`, `Agent::Lock::Store::RedisStore`), deliberately, so that `RedisStore.new` inside `lib/agent/lock/store/redis_store.rb` is never confused with `Redis.new` (the `redis` gem's own client class) at a glance. Any reference to the gem's `Redis` class from inside `Agent::Lock::Store::RedisStore` still needs a leading `::` to escape the enclosing module, but keeping the class itself named `RedisStore` avoids the sharper version of that trap, where an *unqualified* `Redis` inside a class literally named `Redis` silently resolves to itself.
+The two backend classes are named with a `Store` suffix (`Agent::Lock::Store::FileSystemStore`, `Agent::Lock::Store::RedisStore`), deliberately, so that `RedisStore.new` inside `lib/agent/lock/store/redis_store.rb` is never confused with `Redis.new` (the `redis` gem's own client class) at a glance. A reference to the gem's `Redis` class from inside `Agent::Lock::Store::RedisStore` resolves with or without a leading `::`, because nothing in `Agent::Lock::Store` is named `Redis`, and the code uses both spellings (`::Redis.new`, `rescue Redis::CannotConnectError` in `redis_store.rb`, `rescue Redis::CommandError` in `redis_index.rb`). Keeping the class named `RedisStore` is what makes that safe: an *unqualified* `Redis` inside a class literally named `Redis` silently resolves to itself.
 
 ## Backend selection is a security-relevant path
 

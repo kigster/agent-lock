@@ -15,7 +15,7 @@ compatibility: Requires Ruby 3.2 and later
 
 This skill uses a Ruby Gem`agent-lock` which can be installed using `gem install agent-lock` command. Once installed, it provides both the rich CLI for managing advisory locks on files and folders; as well as a bit more capable Ruby API that can be invoked directly from any Ruby application without having to `fork()/exec()` to run an external shell command. Certainly for usage within a web request cycle the Ruby API is the strongly recommended way of using this the locks, which avoids starting a new process once or more than once per web request. 
 
-Once the gem is installd, its CLI can be invoked via `alock` or via `agent-lock` (those are identical). 
+Once the gem is installed, its CLI can be invoked via `alock` or via `agent-lock` (those are identical). 
 
 When used by Agents in a consistent way, it helps to keep agents and sub-agents that share a repo checkout from clobbering over each other's changes. A lock is only advisory: it protects a file **only if every writer first checks for locks before writing, and if not set — acquires the lock before writing, under its own name, in the tree it writes in, and releases it when the changes to the files are written to the disk.**
 
@@ -27,13 +27,17 @@ Creating a lock using one backend and checking or releasing using another is mea
 
 The priority of choosing backends:
 
-1. If `$AGENT_LOCK_REDIS_URL` is set in your environment to a Redis address, it authoratatively defines both the backend and the Redis URL. Set this globally in your dot-init files to never think about it again.
+1. A store named on the call comes first: `-s redis`, `-s filesystem`, or `-u <url>` for one Redis and no other.
 
-2. if `$REDIS_URL` is set, by passing `-u $REDIS_URL` to all commands we also ensure that we use Redis backend.
-   
-3. if `$REDIS_URL` is not set, we need to check if redis is running locally with a command such as `echo info | redis-cli | grep -q redis_version`. If this command returns success, not an error, that means that a local redis is available. We can set `export REDIS_URL=redis://localhost:6379` and perhaps offer the user to save it in their shell initialization file.
+2. Then a store named in your environment. `$AGENT_LOCK_REDIS_URL` names both the Redis backend and the one Redis to use, with no fallback, and `$AGENT_LOCK_BACKEND` names the backend alone (`file` or `redis`). Set `AGENT_LOCK_REDIS_URL` globally in your dot-init files to never think about it again.
 
-4. If the first two fail, the gem switches to the filesystem-based backend, which, for each repo, stores locks inside the `.git` folder, which does not require modifying `.gitignore`, and is the most natural place to store locks after Redis for a repo.
+3. With no store named, a checkout that has been used before stays on the store its first `alock` call recorded.
+
+4. In a checkout nobody has used yet, `alock` looks for a Redis by itself: `$REDIS_URL` when it is set, then `redis://127.0.0.1:6379/0`. A local Redis needs no `export`. To use `$REDIS_URL` or fail, with no fallback to the local one, pass `-u "$REDIS_URL"` on every call.
+
+5. If neither Redis answers, the gem switches to the filesystem-based backend, which, for each repo, stores locks inside the `.git` folder, which does not require modifying `.gitignore`, and is the most natural place to store locks after Redis for a repo.
+
+The store a checkout recorded wins over steps 1 and 2: naming the other one, with a flag or a variable, exits 2 and moves nothing. `AGENT_LOCK_REDIS_URL` in a checkout bound to the file store is that case. Only `alock switch-backend` moves a checkout.
 
 ### Which store the locks live in
 
@@ -54,7 +58,7 @@ cd ~/src/shop && \
 	AGENT_ID=shipping-rates-7f3a alock release "src/shipping/**" -u redis://locks.internal:6379
 ```
 
-If alock exits with the value 2, it means that the flags disagree with the checkout or the Redis did not answer. Do not drop the flag to get past it: that puts your lock where nobody else is looking. Report it, fix the URL or 
+If alock exits with the value 2, it means that the flags disagree with the checkout or the Redis did not answer. Do not drop the flag to get past it: that puts your lock where nobody else is looking. Report it, fix the URL, or run the `alock switch-backend <store>` that the error's `HINT:` line names. That command moves every agent in the checkout, so ask the human first.
 
 ## Four ways a claim silently protects nothing
 

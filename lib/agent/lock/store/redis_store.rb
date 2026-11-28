@@ -13,11 +13,16 @@ module Agent
       # The same locks in a local Redis, for the machines that already run one.
       #
       # Redis buys two things the filesystem cannot: `SET NX` is atomic across
-      # machines rather than only across processes on one, and a TTL expires an
-      # abandoned lock without anybody having to reason about whether its holder
-      # is still alive. It costs the thing that makes the file store pleasant,
-      # which is that you can `cat` a lock, so the value stored is the same
-      # markdown document either way.
+      # machines rather than only across processes on one, and a TTL can expire
+      # an abandoned lock without anybody having to reason about whether its
+      # holder is still alive. It costs the thing that makes the file store
+      # pleasant, which is that you can `cat` a lock, so the value stored is the
+      # same markdown document either way.
+      #
+      # The TTL is opt-in: AGENT_LOCK_TTL_SECONDS defaults to 0, and by default
+      # nothing expires. When it is set, {#create} starts it and nothing pushes
+      # it back: {#update} writes with `keepttl`, so a `note` counts as a touch
+      # for the stale window and still leaves the expiry where it was.
       #
       # Picked with AGENT_LOCK_BACKEND=redis, or by default when one answers on
       # REDIS_URL, or failing that on the local default. See Store's moduledoc
