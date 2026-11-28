@@ -224,6 +224,13 @@ module Agent
       # @return [Boolean]
       def local_to?(checkout) = tree == checkout.root && same_host?
 
+      # Whether this lock was taken on this host in one of these checkouts,
+      # which is {#local_to?} for every worktree of a repository at once.
+      #
+      # @param roots [Array<String>] see Tree#worktree_roots
+      # @return [Boolean]
+      def taken_in?(roots) = roots.include?(tree) && same_host?
+
       # Two different questions, deliberately not one.
       #
       # Ownership answers "may I release this, write notes in it, and does

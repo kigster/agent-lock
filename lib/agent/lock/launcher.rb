@@ -84,6 +84,8 @@ module Agent
         code = e.status
       rescue Dry::CLI::Error, Error => e
         stderr.puts(bold(red("ERROR: #{program}: #{Store::RedisStore.scrub(e.message)}")))
+        # Plain, not red: it is the way out, not more of the failure.
+        stderr.puts("HINT: run '#{program} #{e.command}'") if e.is_a?(Error) && e.command
         code = 2
       rescue StandardError => e
         # Anything else used to fall through to the `ensure` with `code`

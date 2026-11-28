@@ -50,15 +50,6 @@ module Agent
             ui.table(rows, header: header)
           end
 
-          # A record is whatever some host sharing this Redis wrote. A newline
-          # in a branch would end the comment and paste as a second command,
-          # and an escape sequence would reach the operator's terminal, so
-          # nothing read from Redis is printed with a control character in it.
-          #
-          # @param text [#to_s]
-          # @return [String] `text` without control characters
-          def printable(text) = text.to_s.gsub(/[[:cntrl:]]/, "")
-
           # @param text [#to_s]
           # @return [String] {#printable}, then quoted for a shell
           def shell(text) = Shellwords.shellescape(printable(text))

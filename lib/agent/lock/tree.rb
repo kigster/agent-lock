@@ -39,6 +39,16 @@ module Agent
       # @return [Boolean] a linked worktree rather than the original checkout
       def worktree? = !git_dir.nil? && git_dir != common_dir
 
+      # Every checkout that shares this one's git common dir, and with it the
+      # lock store and the backend marker. Just this root outside git.
+      #
+      # @return [Array<String>] absolute roots, symlinks resolved where they exist
+      def worktree_roots
+        listed = git("worktree", "list", "--porcelain").to_s.lines
+                                                       .filter_map { |line| line[/\Aworktree (.+)$/, 1] }
+        [root, *listed.map { |path| absolute(path) || path }].uniq
+      end
+
       # The repository this tree is a checkout of, named the same way on every
       # machine that has one.
       #

@@ -42,6 +42,9 @@ module Agent
       # `REDIS_URL` may belong to the project the agent is working on.
       REDIS_URL_ENV = "AGENT_LOCK_REDIS_URL"
 
+      # The names a backend marker can hold.
+      BACKENDS = %w[file redis].freeze
+
       # Raised when a process asks for a backend other than the one the tree
       # already uses, or for one that does not exist.
       class Mismatch < Error; end
@@ -103,8 +106,29 @@ module Agent
       def agreed(established, requested)
         return established if requested.nil? || requested == established
 
-        raise Mismatch, "this tree's locks live in #{established}, not #{requested}, " \
-                        "release them before switching backends"
+        # `requested` may be anything AGENT_LOCK_BACKEND holds. Only a real
+        # backend goes into a command somebody will paste.
+        raise Mismatch.new("this tree's locks live in #{established}, not #{requested}",
+                           command: ("switch-backend #{requested}" if BACKENDS.include?(requested)))
+      end
+
+      # Points the tree at another backend, for `switch-backend` and nothing
+      # else. Written beside the marker and renamed over it, so a reader sees
+      # the old name or the new one, never an empty file. The caller is the
+      # one who made sure the old store holds nothing that still counts.
+      #
+      # @param tree [Tree]
+      # @param name [String] "file" or "redis"
+      # @return [String] `name`
+      def rebind(tree, name)
+        path = marker_path(tree)
+        FileUtils.mkdir_p(File.dirname(path))
+        temp = "#{path}.#{Process.pid}.#{SecureRandom.hex(6)}.tmp"
+        File.write(temp, "#{name}\n")
+        File.rename(temp, path)
+        name
+      ensure
+        FileUtils.rm_f(temp) if temp
       end
 
       # Claims a virgin tree. A Redis that was asked for is connected to
