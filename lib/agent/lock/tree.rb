@@ -140,6 +140,15 @@ module Agent
         # `https://github.com/123/app`, and shared one name with every other
         # numeric owner's `app` on that host.
         #
+        # The whole name is lower-cased, owner and repository included. GitHub
+        # and GitLab serve `Acme/App` and `acme/app` as one repository, and a
+        # remote keeps the case it was cloned with: with only the host folded,
+        # two clones of one repository had two lock keys, and each was told
+        # it held the scope. A self-hosted server that does tell the two
+        # apart now files both under one name, which errs toward refusing.
+        #
+        # A remote that names a directory keeps its case: see `local?`.
+        #
         # @param url [String, nil]
         # @return [String, nil]
         def normalize_remote(url)
@@ -147,14 +156,26 @@ module Agent
           return nil if text.empty?
 
           url_form = text.match?(SCHEME)
+          local = local?(text)
           text = text.sub(SCHEME, "")
           text = text.sub(%r{\A[^@/]*@}, "")                       # user
           text = text.sub(%r{\A([^/:]+):\d*/}, '\1/') if url_form  # port, which only a URL has
           text = text.sub(%r{\A([^/:]+):/?}, '\1/')                # scp-style host:path
           text = text.delete_suffix("/").delete_suffix(".git").delete_suffix("/")
-          host, path = text.split("/", 2)
-          path ? "#{host.downcase}/#{path}" : text
+          local ? text : text.downcase
         end
+
+        private
+
+        # Whether a remote names a directory rather than a repository on a
+        # host: a `file://` URL, or, as git itself reads it, anything with no
+        # scheme and no colon ahead of its first slash. A case-sensitive
+        # filesystem keeps `/srv/git/App` and `/srv/git/app` as two
+        # repositories, and folding them would file both under one name.
+        #
+        # @param text [String] a remote as git printed it, stripped
+        # @return [Boolean]
+        def local?(text) = text.match?(SCHEME) ? text.match?(/\Afile:/i) : !text.match?(%r{\A[^/]*:})
       end
 
       # Where the file store keeps this tree's locks: `$AGENT_LOCK_DIR` when
