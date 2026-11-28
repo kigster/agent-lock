@@ -40,7 +40,7 @@ module Agent
             return bind_virgin(tree, target) if current.nil?
 
             result = Manager.new(tree: tree, store: current).switch_backend(target, discard: options[:discard_locks])
-            report(result, from: current.backend, to: target.backend)
+            report(result, from: current.backend, to: target.backend, url: options[:redis_url])
             finish(result)
           end
 
@@ -86,15 +86,33 @@ module Agent
           # @param result [Manager::Result]
           # @param from [String]
           # @param to [String]
+          # @param url [String, nil] `--redis-url` as typed
           # @return [void]
-          def report(result, from:, to:)
+          def report(result, from:, to:, url: nil)
             case result.status
-            when :unchanged then say("ALREADY #{to}")
+            when :unchanged then report_unchanged(to, url)
             when :switched
-              result.records.each { |record| warn_("DISCARDED #{record.scope}, held by #{record.agent_id}") }
+              result.records.each do |record|
+                warn_("DISCARDED #{printable(record.scope)}, held by #{printable(record.agent_id)}")
+              end
               say("SWITCHED #{from} -> #{to}")
             when :occupied then report_occupied(result.records, from:, to:)
             end
+          end
+
+          # The marker records the backend and no URL, so a tree on Redis is
+          # not moved to another Redis from here. Saying only ALREADY would
+          # let `-u` pass for something that happened.
+          #
+          # @param to [String]
+          # @param url [String, nil] `--redis-url` as typed
+          # @return [void]
+          def report_unchanged(to, url)
+            say("ALREADY #{to}")
+            return unless url
+
+            warn_("--redis-url was not used: the checkout records its backend, not a URL. " \
+                  "Each command reads its Redis from --redis-url or #{Store::REDIS_URL_ENV}")
           end
 
           # @param records [Array<Record>]
@@ -103,7 +121,9 @@ module Agent
           # @return [void]
           def report_occupied(records, from:, to:)
             warn_("REFUSED: #{records.size} lock(s) still live in #{from}, and nobody would read them after the switch")
-            records.each { |record| warn_("  #{record.scope}\t#{record.agent_id}\t#{record.status}") }
+            records.each do |record|
+              warn_("  #{printable(record.scope)}\t#{printable(record.agent_id)}\t#{printable(record.status)}")
+            end
             warn_("HINT: run '#{program} release-all' or '#{program} break <scope>' for each, " \
                   "or '#{program} switch-backend #{to} --discard-locks' to delete them all")
           end

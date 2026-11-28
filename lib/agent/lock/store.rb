@@ -42,6 +42,9 @@ module Agent
       # `REDIS_URL` may belong to the project the agent is working on.
       REDIS_URL_ENV = "AGENT_LOCK_REDIS_URL"
 
+      # The names a backend marker can hold.
+      BACKENDS = %w[file redis].freeze
+
       # Raised when a process asks for a backend other than the one the tree
       # already uses, or for one that does not exist.
       class Mismatch < Error; end
@@ -103,8 +106,10 @@ module Agent
       def agreed(established, requested)
         return established if requested.nil? || requested == established
 
+        # `requested` may be anything AGENT_LOCK_BACKEND holds. Only a real
+        # backend goes into a command somebody will paste.
         raise Mismatch.new("this tree's locks live in #{established}, not #{requested}",
-                           command: "switch-backend #{requested}")
+                           command: ("switch-backend #{requested}" if BACKENDS.include?(requested)))
       end
 
       # Points the tree at another backend, for `switch-backend` and nothing

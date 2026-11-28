@@ -23,6 +23,25 @@ module Agent
           established && Store.build(established, tree, redis_url: Store.named_redis_url)
         end
 
+        # The store's mutex for every other verb, which refuses to run in a
+        # store the tree has left. {#call} moves the marker under this mutex,
+        # so the check and the block see one answer.
+        #
+        # @param tree [Tree]
+        # @param store [Store::FileSystemStore, Store::RedisStore] the store a manager was built on
+        # @yield the critical section
+        # @return [Object] whatever the block returns
+        # @raise [Store::Mismatch] when the tree has moved to another backend since
+        def self.holding(tree, store)
+          store.synchronize do
+            moved = Store.recorded(tree)
+            next yield if moved.nil? || moved == store.backend
+
+            raise Store::Mismatch, "this tree's locks moved from #{store.backend} to #{moved} " \
+                                   "while this command waited; run it again"
+          end
+        end
+
         # @param tree [Tree]
         # @param store [Store::FileSystemStore, Store::RedisStore] the store the tree is bound to now
         # @param sweep [#call] reaps the store; called inside its mutex
@@ -46,6 +65,9 @@ module Agent
           return [:unchanged, []] if target.backend == @store.backend
 
           @store.synchronize do
+            # Another switch got here first, while this one waited.
+            next [:unchanged, []] if Store.recorded(@tree) == target.backend
+
             @sweep.call
             stranded = @store.bound
             next [:occupied, stranded] if stranded.any? && !discard

@@ -63,6 +63,15 @@ module Agent
             stderr.puts(text)
           end
 
+          # A record is whatever some host sharing the store wrote. A newline
+          # would split a line that is meant to paste as one command, and an
+          # escape sequence would reach the operator's terminal, so nothing
+          # read from a store is printed with a control character in it.
+          #
+          # @param text [#to_s]
+          # @return [String] `text` without control characters
+          def printable(text) = text.to_s.gsub(/[[:cntrl:]]/, "")
+
           # Hand the result's exit code to the launcher, which exits with it.
           #
           # @param result [Manager::Result, Skill::Result]

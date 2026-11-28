@@ -666,7 +666,8 @@ alock switch-backend filesystem --discard-locks       # delete the old store's l
 - A lock left in the old store would block nobody and still tell its holder it held something, so `switch-backend` refuses while any is there and lists them. Release them, `break` them, or pass `--discard-locks`. Interrupted locks count, since their notes would be lost with them.
 - The marker sits in the git common dir, so the switch applies to every worktree of the checkout. From the file store, every lock in it counts. From Redis, only the locks taken on this host in one of those worktrees: other clones and other machines keep their own markers.
 - The new store is connected to first. A Redis that does not answer exits 2 with nothing deleted and the marker unchanged.
-- An agent already running against the old store keeps writing there until its next command. Switch while the checkout is quiet.
+- A command that was waiting on the old store while the switch ran exits 2 and asks to be run again, so it never claims in a store nobody reads.
+- From Redis, a lock taken in a worktree that has since been removed is not counted and not discarded: its path is no longer one of this checkout's. `alock show repo` lists it, with the `break` command that drops it.
 
 ### One repository, many machines
 

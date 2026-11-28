@@ -85,7 +85,7 @@ module Agent
       #   being frozen, with whoever holds the scope now
       def acquire(path, intent: "unspecified", enforce: false, wide: false)
         scope = Scope.parse(path, tree: tree)
-        outcome = store.synchronize { take(scope, intent) }
+        outcome = exclusively { take(scope, intent) }
         return outcome unless enforce && outcome.status == :acquired
 
         enforce_on(outcome.record, scope, wide: wide)
@@ -95,7 +95,7 @@ module Agent
       # @return [Result]
       def release(path)
         scope = Scope.parse(path, tree: tree)
-        store.synchronize do
+        exclusively do
           record = locate(scope, prefer: ->(found) { found.held_by?(identity) })
           next result(:not_found, []) if record.nil?
           next result(:refused, [record]) unless record.held_by?(identity)
@@ -133,17 +133,15 @@ module Agent
 
       # @return [Result]
       def release_all
-        held = store.synchronize do
-          store.all.select { |record| record.held_by?(identity) }.each { |record| drop(record) }
-        end
-        result(:released, held)
+        mine = ->(record) { record.held_by?(identity) }
+        result(:released, exclusively { store.all.select(&mine).each { |record| drop(record) } })
       end
 
       # @param path [String]
       # @return [Result]
       def break_lock(path)
         scope = Scope.parse(path, tree: tree)
-        store.synchronize do
+        exclusively do
           record = locate(scope)
           next result(:not_found, []) if record.nil?
 
@@ -168,7 +166,7 @@ module Agent
       # `synchronize`: the verbs here call {#sweep} there instead.
       #
       # @return [Array<Record>] what it cleared out of the way
-      def reap = store.synchronize { sweep }
+      def reap = exclusively { sweep }
 
       # Write a line into a lock this session holds, so that a machine coming
       # back up has something better than the diff to work out where it was.
@@ -178,7 +176,7 @@ module Agent
       # @return [Result]
       def note(path, text)
         scope = Scope.parse(path, tree: tree)
-        store.synchronize do
+        exclusively do
           record = locate(scope, prefer: ->(found) { found.held_by?(identity) })
           next result(:not_found, []) if record.nil?
           next result(:refused, [record]) unless record.held_by?(identity)
@@ -205,7 +203,7 @@ module Agent
       # @return [Result] :resumed, :not_found, or :held with what overlaps
       def resume(path)
         scope = Scope.parse(path, tree: tree)
-        store.synchronize do
+        exclusively do
           sweep
           record = locate(scope, prefer: :orphaned?.to_proc)
           next result(:not_found, []) if record.nil? || record.active?
@@ -236,11 +234,23 @@ module Agent
       # @yield the read
       # @return [Object] whatever the block returns
       def after_reap
-        store.synchronize do
+        exclusively do
           sweep
           yield
         end
       end
+
+      # The store's mutex, and then a look at the tree's marker. A manager picks
+      # its store when it is built, and `switch-backend` moves the marker under
+      # this same mutex. A verb that was waiting on the mutex while the tree
+      # moved would otherwise claim, or read "free", in a store nobody reads
+      # any more, and report success. Not re-entrant: see {#after_reap}.
+      #
+      # @yield the critical section
+      # @return [Object] whatever the block returns
+      # @raise [Store::Mismatch] when the tree moved to another backend after
+      #   this manager was built
+      def exclusively(&) = Switch.holding(tree, store, &)
 
       # @return [Switch] over this store, reaping and dropping as this manager does
       def switcher = Switch.new(tree, store, sweep: method(:sweep), drop: method(:drop))
@@ -329,7 +339,7 @@ module Agent
         updated, shortfall = Enforcement.new(tree, store).apply(record, scope, wide:)
         return result(:acquired, [updated], shortfall) if updated
 
-        result(:held, store.synchronize { conflicts(scope) },
+        result(:held, exclusively { conflicts(scope) },
                "#{scope} was broken while its files were being frozen; nothing is frozen")
       end
 

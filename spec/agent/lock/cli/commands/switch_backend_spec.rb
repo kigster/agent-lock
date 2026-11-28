@@ -51,6 +51,44 @@ RSpec.describe Agent::Lock::CLI::Commands::SwitchBackend do
     end
   end
 
+  describe "the mismatch error for a backend that is not one" do
+    it "offers no command to paste" do
+      agent_lock("acquire workflow -s filesystem")
+      set_environment_variable("AGENT_LOCK_BACKEND", "bogus; rm -rf ~")
+
+      command = run_as("alock", "list")
+
+      aggregate_failures do
+        expect(command).to have_exit_status(2)
+        expect(command.stderr).not_to include("HINT")
+      end
+    end
+  end
+
+  describe "a command that was waiting while the tree moved" do
+    let(:tree) { Agent::Lock::Tree.for(expand_path(".")) }
+    let(:late) { Agent::Lock::Manager.new(tree: tree, store: Agent::Lock::Store::FileSystemStore.new(tree)) }
+
+    before do
+      agent_lock("acquire workflow -s filesystem")
+      agent_lock("release workflow -s filesystem")
+      late
+      Agent::Lock::Store.rebind(tree, "redis")
+    end
+
+    it "is refused, and claims nothing in the store nobody reads" do
+      aggregate_failures do
+        expect { late.acquire("src/a.rb") }
+          .to raise_error(Agent::Lock::Store::Mismatch, /moved from file to redis.*run it again/)
+        expect(Dir.glob(expand_path(".git/agent-locks/*.lock.md"))).to be_empty
+      end
+    end
+
+    it "does not answer a read from the old store either" do
+      expect { late.check("src/a.rb") }.to raise_error(Agent::Lock::Store::Mismatch)
+    end
+  end
+
   describe "an empty store" do
     before do
       agent_lock("acquire workflow -s filesystem")
@@ -96,6 +134,21 @@ RSpec.describe Agent::Lock::CLI::Commands::SwitchBackend do
       end
     end
 
+    it "prints no control character a record carries" do
+      skip "no Redis on #{url}" unless redis_up
+      file = Dir.glob(expand_path(".git/agent-locks/*.lock.md")).first
+      File.write(file, Agent::Lock::Record.parse(File.read(file)).with(agent_id: "luke\e[2J").to_markdown)
+
+      refused = agent_lock("switch-backend redis -u #{url}")
+      discarded = agent_lock("switch-backend redis -u #{url} --discard-locks")
+
+      aggregate_failures do
+        expect(refused.stderr).to include("luke[2J")
+        expect(discarded.stderr).to include("held by luke[2J")
+        expect(refused.stderr + discarded.stderr).not_to include("\e")
+      end
+    end
+
     it "deletes them with --discard-locks and moves the marker" do
       skip "no Redis on #{url}" unless redis_up
 
@@ -130,6 +183,20 @@ RSpec.describe Agent::Lock::CLI::Commands::SwitchBackend do
       switched = agent_lock("switch-backend filesystem")
 
       expect([refused.exit_status, switched.exit_status, bound_to]).to eq([1, 0, "file"])
+    end
+  end
+
+  describe "a Redis URL on a tree that is already on Redis" do
+    it "says the URL was not used" do
+      skip "no Redis on #{url}" unless redis_up
+      agent_lock("acquire workflow -u #{url}")
+
+      command = agent_lock("switch-backend redis -u #{url}")
+
+      aggregate_failures do
+        expect([command.exit_status, command.stdout.strip]).to eq([0, "ALREADY redis"])
+        expect(command.stderr).to include("--redis-url was not used")
+      end
     end
   end
 
