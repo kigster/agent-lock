@@ -211,7 +211,9 @@ module Agent
           blocking = conflicts(scope).select { |other| other.blocks?(identity) }
           next result(:held, blocking) if blocking.any?
 
-          rebind(record, scope)
+          # Under the orphan's own spelling, which may differ in case from the
+          # one typed here: the id is made from the scope the record states.
+          rebind(record, record.scope_object)
         end
       end
 
@@ -388,14 +390,24 @@ module Agent
       # switched to. `prefer` picks which one a command is after, so `release`
       # finds the lock it owns rather than refusing on somebody else's.
       #
+      # The scan also takes a lock on this scope spelled in another case,
+      # which the id, made from the spelling, cannot find. `acquire` and
+      # `check` answer for `readme.md` with the lock on `README.md`, so
+      # `release` and `note` have to reach that lock by the same name.
+      #
       # @param scope [Scope]
       # @param prefer [Proc, nil] the record wanted when there is a choice
       # @return [Record, nil]
       def locate(scope, prefer: nil)
-        found = [store.find(scope), *store.all.select { |record| record.scope == scope.to_s && record.local_to?(tree) }]
-                .compact.uniq(&:id)
+        found = [store.find(scope), *store.all.select { |record| spelling_of?(scope, record) }].compact.uniq(&:id)
         (prefer && found.find(&prefer)) || found.first
       end
+
+      # @param scope [Scope]
+      # @param record [Record]
+      # @return [Boolean] whether the lock is on this scope, in any case, and
+      #   about this tree: its branch from anywhere, or this very checkout
+      def spelling_of?(scope, record) = record.about?(tree) && record.scope_object.same_as?(scope)
 
       # An orphan made a live claim again, by this session, on this tree's
       # current branch. When the branch moved, the id moves with it: the new
