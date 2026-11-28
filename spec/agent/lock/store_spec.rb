@@ -53,16 +53,6 @@ RSpec.describe Agent::Lock::Store, type: :checkout do
         .to raise_error(Agent::Lock::Store::Mismatch, /does not go with the file backend/)
     end
 
-    it "refuses a caller that asked for redis and lost the tree to the file store meanwhile" do
-      allow(described_class).to receive(:build).and_wrap_original do |build, name, *rest, **opts|
-        described_class.claim(tree, "file") if name == "redis"
-        name == "redis" ? instance_double(Agent::Lock::Store::RedisStore) : build.call(name, *rest, **opts)
-      end
-
-      expect { described_class.establish(tree, "redis", nil) }
-        .to raise_error(Agent::Lock::Store::Mismatch, /live in file, not redis/)
-    end
-
     it "never searches for another redis when one is named" do
       described_class.claim(tree, "redis")
       expect(Agent::Lock::Store::RedisStore).not_to receive(:create_client)
@@ -86,6 +76,18 @@ RSpec.describe Agent::Lock::Store, type: :checkout do
         expect { described_class.for(tree) }
           .to raise_error(Agent::Lock::Store::Mismatch, /live in file, not redis/)
       end
+    end
+  end
+
+  describe ".establish" do
+    it "refuses a caller that asked for redis and lost the tree to the file store meanwhile" do
+      allow(described_class).to receive(:build).and_wrap_original do |build, name, *rest, **opts|
+        described_class.claim(tree, "file") if name == "redis"
+        name == "redis" ? instance_double(Agent::Lock::Store::RedisStore) : build.call(name, *rest, **opts)
+      end
+
+      expect { described_class.establish(tree, "redis", nil) }
+        .to raise_error(Agent::Lock::Store::Mismatch, /live in file, not redis/)
     end
   end
 
