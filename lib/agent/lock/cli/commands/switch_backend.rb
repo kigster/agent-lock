@@ -1,0 +1,114 @@
+# frozen_string_literal: true
+
+require_relative "base"
+require_relative "../../facade/strategies"
+
+module Agent
+  module Lock
+    module CLI
+      module Commands
+        # Move a checkout's locks to the other backend.
+        #
+        # The backend marker binds a checkout to the store it used first, so
+        # that two agents beside each other never use two stores. Releasing
+        # every lock did not move it, so the one way out used to be deleting
+        # the marker by hand. This is that, done safely.
+        #
+        # A {Base}, not a {TreeCommand}: the backend is the argument, so a
+        # `--locking-strategy` beside it would be a second answer to the same
+        # question.
+        class SwitchBackend < Base
+          desc "Bind this checkout to the redis or filesystem store; exit 1 while the old one holds locks"
+
+          argument :backend, required: true, desc: "redis or filesystem (or file)"
+
+          option :dir, type: :string, default: ".", desc: "Act on the checkout that contains this directory"
+          option :redis_url, type: :string, aliases: ["-u"],
+                             desc: "The one Redis to switch to, with no fallback (env: AGENT_LOCK_REDIS_URL)"
+          option :discard_locks, type: :boolean, default: false,
+                                 desc: "Delete every lock in the old store instead of refusing"
+
+          example ["redis", "redis -u redis://127.0.0.1:6379/0", "filesystem --discard-locks"]
+
+          # @param backend [String] as typed
+          # @param options [Hash] `:dir`, `:redis_url`, `:discard_locks`
+          # @return [Manager::Result, nil] nil when the tree was bound to nothing yet
+          def call(backend:, **options)
+            tree = Tree.for(options[:dir] || ".")
+            target = target_store(tree, backend, options[:redis_url])
+            current = Manager::Switch.current(tree)
+            return bind_virgin(tree, target) if current.nil?
+
+            result = Manager.new(tree: tree, store: current).switch_backend(target, discard: options[:discard_locks])
+            report(result, from: current.backend, to: target.backend)
+            finish(result)
+          end
+
+          private
+
+          # @param tree [Tree]
+          # @param backend [String] as typed
+          # @param url [String, nil] `--redis-url` as typed
+          # @return [Store::FileSystemStore, Store::RedisStore] connected
+          # @raise [Dry::CLI::Error] for a backend that is not one, or an empty URL
+          # @raise [Store::Mismatch] for a Redis URL beside the file store
+          # @raise [Store::Unreachable] when the Redis named does not answer
+          def target_store(tree, backend, url)
+            url = url&.strip
+            # `-u "$UNSET"` must not quietly become "whichever answers first".
+            raise Dry::CLI::Error, "--redis-url is empty" if url && url.empty?
+
+            name = canonical(backend)
+            named = url || Store.named_redis_url
+            Store.requested_backend(name, url, named)
+            Store.build(name, tree, redis_url: named)
+          end
+
+          # @param backend [String]
+          # @return [String] "redis" or "file"
+          # @raise [Dry::CLI::Error]
+          def canonical(backend)
+            Facade::Strategies.canonical(backend.strip.downcase)
+          rescue ArgumentError
+            raise Dry::CLI::Error, "unknown backend #{backend.inspect}, expected redis or filesystem"
+          end
+
+          # A tree that never took a lock has no store to empty.
+          #
+          # @param tree [Tree]
+          # @param target [Store::FileSystemStore, Store::RedisStore]
+          # @return [nil]
+          def bind_virgin(tree, target)
+            say("SWITCHED to #{Store.rebind(tree, target.backend)}")
+            nil
+          end
+
+          # @param result [Manager::Result]
+          # @param from [String]
+          # @param to [String]
+          # @return [void]
+          def report(result, from:, to:)
+            case result.status
+            when :unchanged then say("ALREADY #{to}")
+            when :switched
+              result.records.each { |record| warn_("DISCARDED #{record.scope}, held by #{record.agent_id}") }
+              say("SWITCHED #{from} -> #{to}")
+            when :occupied then report_occupied(result.records, from:, to:)
+            end
+          end
+
+          # @param records [Array<Record>]
+          # @param from [String]
+          # @param to [String]
+          # @return [void]
+          def report_occupied(records, from:, to:)
+            warn_("REFUSED: #{records.size} lock(s) still live in #{from}, and nobody would read them after the switch")
+            records.each { |record| warn_("  #{record.scope}\t#{record.agent_id}\t#{record.status}") }
+            warn_("HINT: run '#{program} release-all' or '#{program} break <scope>' for each, " \
+                  "or '#{program} switch-backend #{to} --discard-locks' to delete them all")
+          end
+        end
+      end
+    end
+  end
+end

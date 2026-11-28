@@ -139,7 +139,7 @@ RSpec.describe Agent::Lock::Store::RedisStore, type: :checkout do
       Agent::Lock::Store.claim(tree, "file")
 
       expect { with_env("AGENT_LOCK_BACKEND" => "redis") { Agent::Lock::Store.for(tree) } }
-        .to raise_error(Agent::Lock::Store::Mismatch, /release them before switching/)
+        .to raise_error(Agent::Lock::Store::Mismatch, /live in file, not redis/)
     end
 
     it "builds the backend the environment asks for" do

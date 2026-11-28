@@ -74,6 +74,20 @@ module Agent
         # @return [String] the store by name, its URL without any password
         def describe = "redis #{self.class.safe(url)} (#{namespace})"
 
+        # @return [String] what the tree's backend marker says for this store
+        def backend = "redis"
+
+        # Only the locks taken on this host in a worktree of this checkout.
+        # The label spans every clone of the repository on every machine, and
+        # each of those has a backend marker of its own, which a switch here
+        # does not touch.
+        #
+        # @return [Array<Record>] the locks a switch of this tree's backend strands
+        def bound
+          roots = tree.worktree_roots
+          all.select { |record| record.taken_in?(roots) }
+        end
+
         # The default would print `@url` as given, password and all.
         #
         # @return [String]

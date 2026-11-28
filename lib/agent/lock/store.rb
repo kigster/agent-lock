@@ -103,8 +103,27 @@ module Agent
       def agreed(established, requested)
         return established if requested.nil? || requested == established
 
-        raise Mismatch, "this tree's locks live in #{established}, not #{requested}, " \
-                        "release them before switching backends"
+        raise Mismatch.new("this tree's locks live in #{established}, not #{requested}",
+                           command: "switch-backend #{requested}")
+      end
+
+      # Points the tree at another backend, for `switch-backend` and nothing
+      # else. Written beside the marker and renamed over it, so a reader sees
+      # the old name or the new one, never an empty file. The caller is the
+      # one who made sure the old store holds nothing that still counts.
+      #
+      # @param tree [Tree]
+      # @param name [String] "file" or "redis"
+      # @return [String] `name`
+      def rebind(tree, name)
+        path = marker_path(tree)
+        FileUtils.mkdir_p(File.dirname(path))
+        temp = "#{path}.#{Process.pid}.#{SecureRandom.hex(6)}.tmp"
+        File.write(temp, "#{name}\n")
+        File.rename(temp, path)
+        name
+      ensure
+        FileUtils.rm_f(temp) if temp
       end
 
       # Claims a virgin tree. A Redis that was asked for is connected to

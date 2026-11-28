@@ -3,6 +3,7 @@
 require_relative "freeze"
 require_relative "identity"
 require_relative "manager/enforcement"
+require_relative "manager/switch"
 require_relative "record"
 require_relative "scope"
 require_relative "store"
@@ -27,7 +28,7 @@ module Agent
       #   @return [String, nil] a warning worth printing, such as a partial freeze
       Result = Data.define(:status, :records, :message) do
         # @return [Integer] what the process should exit with
-        def code = %i[held refused not_found interrupted parent_scope].include?(status) ? 1 : 0
+        def code = %i[held refused not_found interrupted parent_scope occupied].include?(status) ? 1 : 0
 
         # @return [Record, nil] the one record most results are about
         def record = records.first
@@ -216,6 +217,15 @@ module Agent
         end
       end
 
+      # Bind this tree to another backend: see {Switch}. Reaped first, so a
+      # holder that is gone does not stand in the way.
+      #
+      # @param target [Store::FileSystemStore, Store::RedisStore] the store to move to, connected
+      # @param discard [Boolean] delete the old store's locks instead of refusing
+      # @return [Result] :switched with the locks it discarded, :unchanged, or
+      #   :occupied with the locks standing in the way
+      def switch_backend(target, discard: false) = result(*switcher.call(target, discard:))
+
       private
 
       # Reads the store with the reaping that precedes it under one hold of
@@ -231,6 +241,9 @@ module Agent
           yield
         end
       end
+
+      # @return [Switch] over this store, reaping and dropping as this manager does
+      def switcher = Switch.new(tree, store, sweep: method(:sweep), drop: method(:drop))
 
       # {#reap} without the mutex, for a caller already holding it.
       #

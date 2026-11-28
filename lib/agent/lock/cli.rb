@@ -116,6 +116,7 @@ require_relative "cli/commands/release_all"
 require_relative "cli/commands/break"
 require_relative "cli/commands/note"
 require_relative "cli/commands/resume"
+require_relative "cli/commands/switch_backend"
 require_relative "cli/commands/whoami"
 require_relative "cli/commands/skills"
 require_relative "cli/commands/version"
@@ -140,6 +141,7 @@ module Agent
         "break" => [Commands::Break, []],
         "note" => [Commands::Note, []],
         "resume" => [Commands::Resume, []],
+        "switch-backend" => [Commands::SwitchBackend, []],
         "whoami" => [Commands::Whoami, []],
         "skills path" => [Commands::SkillsPath, []],
         "skills install" => [Commands::SkillsInstall, []],
