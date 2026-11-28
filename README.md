@@ -454,6 +454,8 @@ Rewriting the installer
 - 2026-09-09T21:14:02Z installer rewritten, specs still red
 ```
 
+A line of the intent that is exactly `## Progress` is stored as `\## Progress`, so only `alock note` can start the notes section.
+
 An agent that runs into this learns who owns the scope and what they are doing, so it can decide whether to wait or work elsewhere. A human can read the same file in an editor.
 
 ### Scopes are globs
@@ -466,6 +468,8 @@ An agent that runs into this learns who owns the scope and what they are doing, 
 | `lib/cli.rb`  | One file                                           |
 
 Two scopes conflict when one fixed part contains the other. So `workflow/**` conflicts with `workflow/lib/cli.rb`, and `docs/**` does not conflict with `workflow/**`.
+
+Case is ignored when two scopes are compared, on every filesystem: `README.md` and `readme.md` are one scope, on a case-sensitive filesystem too. A lock keeps the spelling it was taken under.
 
 > [!TIP]
 > The rule deliberately refuses more often than it strictly must. Whether two globs can ever match the same path is unpredictable, and guessing wrong costs somebody lost work.
@@ -562,7 +566,7 @@ Only live claims are counted as held. `--json` gives every record its `status` a
 | `break <scope>`            | Take a lock from its holder, even a live one            | nothing is locked there                           |
 | `list` (`ls`)              | Every lock in this repository, live and interrupted     | never                                             |
 | `show repos`               | Redis: repositories, lock counts, and the memory used   | never (exit 2 when Redis does not answer)         |
-| `show repo [owner/name]`   | Redis: that repository's locks, and how to break one (`host/owner/name` off GitHub). Without a name, the origin remote of the checkout you are in | never (exit 2 when Redis does not answer)         |
+| `show repo [owner/name]`   | Redis: that repository's locks, and how to break one (`host/owner/name` off GitHub), named in any case. Without a name, the origin remote of the checkout you are in | never (exit 2 when Redis does not answer)         |
 | `mine`                     | Locks held by this session and its sub-agents           | never                                             |
 | `release-all`              | Release all of those                                    | never                                             |
 | `switch-backend <store>`   | Bind this checkout to `redis` or `filesystem`           | the old store still holds this checkout's locks   |
@@ -571,6 +575,8 @@ Only live claims are counted as held. `--json` gives every record its `status` a
 | `skills path`              | Print where the bundled skill lives                     | never                                             |
 | `completion bash\|zsh`     | Print a shell completion script                         | any other shell                                   |
 | `version`                  | Print the installed version                             | never                                             |
+
+`check` answers `HELD` when another agent's lock overlaps the scope, `YOURS` when one of your own locks contains all of it, and `FREE` otherwise. `FREE` means the scope is yours to `acquire`, not that no lock touches it: your parent's lock over it, or a narrower lock of your own inside it, still answers `FREE`. Two refusals come only from `acquire` itself: a scope that is exactly your parent's, and interrupted work on exactly that scope.
 
 Flags:
 
@@ -604,7 +610,7 @@ Names every command and flag `alock` currently knows, since the script is genera
 | :------------------------- | :-------------------------------------- | :----------------------------------------------------------------------- |
 | `AGENT_ID`                 | fingerprint                             | Name this session yourself                                               |
 | `AGENT_PARENT_ID`          | the fingerprint, when `AGENT_ID` is set | The session that spawned this one. Set and empty: no parent              |
-| `AGENT_LOCK_DIR`           | `.git/agent-locks`                      | Keep locks somewhere else                                                |
+| `AGENT_LOCK_DIR`           | `.git/agent-locks`                      | Keep locks somewhere else: an absolute path or `~` is used as given, a relative path is read from the root of the checkout, and an empty value counts as unset |
 | `AGENT_LOCK_STALE_MINUTES` | `120`                                   | When a lock is tagged `STALE`, and when one from another machine, or with no process, expires |
 | `AGENT_LOCK_MUTEX_TIMEOUT` | `15`                                    | Seconds a claim waits for the store's mutex before giving up with exit 2 |
 | `AGENT_LOCK_BACKEND`       | `redis` if one answers, else `file`     | `file` (or `filesystem`) or `redis`; any other name exits 2 and claims nothing, and an empty value is unset |
@@ -616,7 +622,7 @@ Names every command and flag `alock` currently knows, since the script is genera
 
 Redis stores the same documents as the file store, and buys two things a filesystem cannot: its mutex holds across machines, and a TTL (`AGENT_LOCK_TTL_SECONDS`, off by default) expires an abandoned lock without anybody having to reason about liveness. A tree defaults to Redis when one answers, and falls back to the file store, which needs nothing installed, when none does.
 
-The search for a Redis runs in a fixed order: `REDIS_URL` first, when it is set, then `redis://127.0.0.1:6379/0`. A `REDIS_URL` nobody answers on is not the end of it, since the usual reason to set one is a shared instance that is occasionally down, and a local Redis is still a better lock store than the filesystem. Only when neither answers does the tree land on the file store. `alock list` names the store in use, so it is never a guess which one you are on.
+The search for a Redis runs in a fixed order: `REDIS_URL` first, when it is set, then `redis://127.0.0.1:6379/0`. A `REDIS_URL` nobody answers on is not the end of it, since the usual reason to set one is a shared instance that is occasionally down, and a local Redis is still a better lock store than the filesystem. Only when neither answers does the tree land on the file store. `alock list` names the store in use on STDERR (`store: redis redis://10.0.0.5:6379/0 (...)`, or the file store's directory), so it is never a guess which one you are on.
 
 ```bash
 AGENT_LOCK_BACKEND=redis alock acquire workflow/**   # force it, rather than autodetect
@@ -672,6 +678,8 @@ alock switch-backend filesystem --discard-locks       # delete the old store's l
 - A lock left in the old store would block nobody and still tell its holder it held something, so `switch-backend` refuses while any is there and lists them. Release them, `break` them, or pass `--discard-locks`. Interrupted locks count, since their notes would be lost with them.
 - The marker sits in the git common dir, so the switch applies to every worktree of the checkout. From the file store, every lock in it counts. From Redis, only the locks taken on this host in one of those worktrees: other clones and other machines keep their own markers.
 - The new store is connected to first. A Redis that does not answer exits 2 with nothing deleted and the marker unchanged.
+- When the old store is a Redis that no longer answers, `--discard-locks` switches anyway and says on STDERR which Redis was not read: its locks are not deleted, and files they froze stay frozen. Clear those by hand with `chflags -R nouchg <dir>`.
+- `switch-backend filesystem` runs with `AGENT_LOCK_REDIS_URL` exported, but the variable still asks for Redis afterwards: every later command exits 2 with the mismatch error until it is unset.
 - A command that was waiting on the old store while the switch ran exits 2 and asks to be run again, so it never claims in a store nobody reads.
 - From Redis, a lock taken in a worktree that has since been removed is not counted and not discarded: its path is no longer one of this checkout's. `alock show repo` lists it, with the `break` command that drops it.
 
@@ -686,7 +694,7 @@ A lock is about a repository and the files in it, not about where a checkout sit
 | One checkout that switched branch after claiming | Yes: the files on disk did not change hands                |
 | A detached HEAD                                  | Only within that checkout, since it has no branch to share |
 
-The repository is named by its `origin` URL, normalized so that `git@github.com:a/b.git` and `https://github.com/a/b` agree. A repository with no `origin` is named by its root commit, and a directory outside git by its path.
+The repository is named by its `origin` URL, normalized so that `git@github.com:a/b.git` and `https://github.com/a/b` agree. The name is lower-cased whole, so `Acme/App` and `acme/app` agree too. A remote that names a directory (`/srv/git/App.git`, `file:///srv/git/App.git`) keeps its case. A repository with no `origin` is named by its root commit, and a directory outside git by its path.
 
 #### Why this makes it a distributed lock
 
@@ -721,7 +729,7 @@ The `redis` gem ships as a dependency of this one now, since deciding the defaul
 
 ## Freezing files, on macOS
 
-`acquire --enforce` also runs `chflags uchg` on every matched file, which makes them unwritable by anything, whether it checks for locks or not.
+`acquire --enforce` also runs `chflags uchg` on every matched file, which makes them unwritable by anything, whether it checks for locks or not. Dotfiles are frozen like any other file; anything named `.git`, at any depth, never is.
 
 ```bash
 alock acquire "config/credentials/**" "keys must not move during the migration" --enforce
@@ -730,7 +738,7 @@ alock acquire "config/credentials/**" "keys must not move during the migration" 
 > [!WARNING]
 > This is opt-in for three reasons. It's macOS-only, since the Linux equivalent (`chattr +i`) requires root. It denies the holder too, so it suits a freeze rather than a file you are editing. And a session that dies leaves the files frozen, at which point `git checkout` and `rm -rf` start failing with "Operation not permitted".
 >
-> Every frozen path is written into the lock, so `release` and `break` thaw them without needing the process that froze them to still exist.
+> Every frozen path is written into the lock, so `release` and `break` thaw them without needing the process that froze them to still exist. The thaw happens in the checkout that froze the files, whichever worktree the command runs in. A lock taken on another machine can only be thawed there, and a resumed lock does not bring its freeze back.
 
 ## Upgrading to 4.0.0
 
