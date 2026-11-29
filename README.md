@@ -611,7 +611,7 @@ Names every command and flag `alock` currently knows, since the script is genera
 
 Redis stores the same documents as the file store, and buys two things a filesystem cannot: its mutex holds across machines, and a TTL expires an abandoned lock without anybody having to reason about liveness. A tree defaults to Redis when one answers, and falls back to the file store, which needs nothing installed, when none does.
 
-The search for a Redis runs in a fixed order: `REDIS_URL` first, when it is set, then `redis://127.0.0.1:6379/0`. A `REDIS_URL` nobody answers on is not the end of it, since the usual reason to set one is a shared instance that is occasionally down, and a local Redis is still a better lock store than the filesystem. Only when neither answers does the tree land on the file store. `alock list` names the store in use, so it is never a guess which one you are on.
+The search for a Redis runs in a fixed order: `REDIS_URL` first, when it is set, then `redis://127.0.0.1:6379/0`. A `REDIS_URL` nobody answers on is not the end of it, since the usual reason to set one is a shared instance that is occasionally down, and a local Redis is still a better lock store than the filesystem. Only when neither answers does the tree land on the file store. `alock list` names the store in use on STDERR (`store: redis redis://10.0.0.5:6379/0 (...)`, or the file store's directory), with `--json` too, so it is never a guess which one you are on.
 
 ```bash
 AGENT_LOCK_BACKEND=redis alock acquire workflow/**   # force it, rather than autodetect
@@ -681,7 +681,7 @@ A lock is about a repository and the files in it, not about where a checkout sit
 | One checkout that switched branch after claiming | Yes: the files on disk did not change hands                |
 | A detached HEAD                                  | Only within that checkout, since it has no branch to share |
 
-The repository is named by its `origin` URL, normalized so that `git@github.com:a/b.git` and `https://github.com/a/b` agree. A repository with no `origin` is named by its root commit, and a directory outside git by its path.
+The repository is named by its `origin` URL, normalized so that `git@github.com:a/b.git` and `https://github.com/a/b` agree. In the scp form (`git@host:path`) everything after the colon is the path, so an all-digit owner such as `git@github.com:123/app.git` is kept; only a URL that opens with a scheme (`ssh://`, `https://`) can carry a port. A repository with no `origin` is named by its root commit, and a directory outside git by its path.
 
 #### Why this makes it a distributed lock
 
@@ -726,6 +726,8 @@ alock acquire "config/credentials/**" "keys must not move during the migration" 
 > This is opt-in for three reasons. It's macOS-only, since the Linux equivalent (`chattr +i`) requires root. It denies the holder too, so it suits a freeze rather than a file you are editing. And a session that dies leaves the files frozen, at which point `git checkout` and `rm -rf` start failing with "Operation not permitted".
 >
 > Every frozen path is written into the lock, so `release` and `break` thaw them without needing the process that froze them to still exist.
+>
+> The thaw happens in the checkout that froze the files, whichever worktree the command runs in. A lock taken on another machine can only be thawed there, and a resumed lock does not bring its freeze back.
 
 ## Upgrading to 4.0.0
 
