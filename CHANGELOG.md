@@ -21,6 +21,7 @@
 - `acquire --enforce` now freezes dotfiles and the contents of dot-directories (`conf/.env`, `config/credentials/.key`). The glob used to skip them while reporting the scope frozen. `.git` at any depth and the lock store are never frozen.
 - An `AGENT_LOCK_BACKEND` that names no backend exits 2 before a virgin checkout is claimed, so it no longer writes a marker that names no backend. A blank value is unset, and `filesystem` means `file`. `switch-backend` no longer leaves such a marker either.
 - Seven examples that passed without testing what they describe now fail when that behaviour is removed.
+- `switch-backend filesystem` now runs with `AGENT_LOCK_REDIS_URL` set. Given `--discard-locks`, it leaves a Redis that no longer answers and says on STDERR which Redis was not read. A marker that names no backend now points at `switch-backend`.
 
 ### Changed
 
