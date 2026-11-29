@@ -412,7 +412,7 @@ In order of preference:
 | `CLAUDE_SESSION_ID` | A harness that exports it, since it survives `--resume` |
 | Fingerprint         | None of the above is set                                |
 
-The fingerprint walks up from the current process until it finds an ancestor that is not a shell. That is the `claude` or `codex` process driving the session, or the terminal a person is typing in. Its pid, start time, uid and hostname are hashed into a name like `claude-1f4c8a02`, which stays the same for as long as the session lives and differs from anybody else's.
+The fingerprint walks up from the current process until it finds an ancestor that is not a shell. That is the `claude` or `codex` process driving the session, or the terminal a person is typing in. Its pid, start time (read in UTC, so `TZ` and the locale do not change it), uid and hostname are hashed into a name like `claude-1f4c8a02`, which stays the same for as long as the session lives and differs from anybody else's.
 
 > [!NOTE]
 > The start time is in the hash on purpose. PIDs get recycled, and a new session that lands on a dead one's number should not inherit its locks.

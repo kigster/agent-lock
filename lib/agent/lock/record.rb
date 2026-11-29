@@ -28,7 +28,7 @@ module Agent
     class Record
       # The front-matter keys, in the order they are written. Each one is
       # also a reader on the record.
-      FIELDS = %i[id agent_id parent_agent_id scope tree repo branch worktree pid started host
+      FIELDS = %i[id agent_id parent_agent_id scope tree repo branch worktree pid started started_at host
                   created_at updated_at status frozen_paths].freeze
 
       # The status of a live claim.
@@ -76,7 +76,12 @@ module Agent
       # @!attribute [r] pid
       #   @return [Integer, nil] the holder's session process, used to reap it
       # @!attribute [r] started
-      #   @return [String, nil] that process's start time, so a recycled pid is not mistaken for it
+      #   @return [String, nil] where a 4.0.0 gem kept that process's start time, as `ps` printed
+      #     it in the holder's own time zone and locale. Read, and no longer written: a 4.0.0 gem
+      #     reading a lock without it goes by the pid alone, and so never reaps a live holder
+      # @!attribute [r] started_at
+      #   @return [String, nil] that process's start time, ISO 8601 and UTC, so a recycled pid
+      #     is not mistaken for it
       # @!attribute [r] host
       #   @return [String, nil] the machine the holder runs on
       # @!attribute [r] created_at
@@ -106,7 +111,7 @@ module Agent
           new(
             id: id_for(tree, scope), agent_id: identity.id, parent_agent_id: identity.parent_id,
             scope: scope.to_s, tree: tree.root, repo: tree.repo, branch: tree.branch, worktree: tree.worktree?,
-            pid: evidence[:pid], started: evidence[:started], host: evidence[:host],
+            pid: evidence[:pid], started_at: evidence[:started_at], host: evidence[:host],
             created_at: Time.now.utc.iso8601, status: ACTIVE, frozen_paths: [], intent: escape_heading(intent)
           )
         end
@@ -199,7 +204,7 @@ module Agent
           id: self.class.id_for(tree, scope), tree: tree.root, repo: tree.repo, branch: tree.branch,
           worktree: tree.worktree?, status: ACTIVE, updated_at: Time.now.utc.iso8601,
           agent_id: identity.id, parent_agent_id: identity.parent_id,
-          pid: evidence[:pid], started: evidence[:started], host: evidence[:host]
+          pid: evidence[:pid], started: nil, started_at: evidence[:started_at], host: evidence[:host]
         )
       end
 
@@ -293,7 +298,7 @@ module Agent
       def alive?
         return true unless verifiable?
 
-        ProcessInfo.alive?(pid, started: started)
+        ProcessInfo.alive?(pid, started_at: started_at, started: started)
       end
 
       # Whether the claim is void, so reaping it takes nothing from anybody.
