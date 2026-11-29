@@ -128,7 +128,18 @@ module Agent
       # What a remote URL opens with, `ssh://` or `https://`, and an scp-style
       # remote (`git@host:path`) does not.
       SCHEME = %r{\A[a-z][a-z0-9+.-]*://}i
-      private_constant :SCHEME
+
+      # A URL's userinfo, once its scheme is gone: everything up to the last
+      # `@` before the path. Stopping at the first `@` kept the tail of a
+      # password holding an unencoded one (`me:p@ss@github.com`) in the
+      # repository's name, and so in its Redis key, `alock show repo` and
+      # every lock record, under a name its teammates' clones do not share.
+      USERINFO = %r{\A[^/]*@}
+
+      # The user of an scp-style remote, `git@host:path`: up to the first `@`,
+      # since after the host comes the path, which may hold one of its own.
+      SCP_USER = %r{\A[^@/]*@}
+      private_constant :SCHEME, :USERINFO, :SCP_USER
 
       class << self
         # One definition, shared with Record, so that a lock read back from
@@ -147,7 +158,9 @@ module Agent
         end
 
         # `git@github.com:a/b.git`, `ssh://git@github.com:22/a/b`, and
-        # `https://user@github.com/a/b.git` all come out as `github.com/a/b`.
+        # `https://user@github.com/a/b.git` all come out as `github.com/a/b`,
+        # and so does `https://me:p@ss@github.com/a/b`: no piece of a
+        # password survives, even one holding an unencoded `@`.
         #
         # Only a URL that starts with a scheme can carry a port. In the scp
         # form, `[user@]host:path`, whatever follows the colon is the path:
@@ -174,7 +187,7 @@ module Agent
           url_form = text.match?(SCHEME)
           local = local?(text)
           text = text.sub(SCHEME, "")
-          text = text.sub(%r{\A[^@/]*@}, "")                       # user
+          text = text.sub(url_form ? USERINFO : SCP_USER, "")      # user, and any password
           text = text.sub(%r{\A([^/:]+):\d*/}, '\1/') if url_form  # port, which only a URL has
           text = text.sub(%r{\A([^/:]+):/?}, '\1/')                # scp-style host:path
           text = text.delete_suffix("/").delete_suffix(".git").delete_suffix("/")

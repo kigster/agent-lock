@@ -12,6 +12,7 @@
 - **`acquire --enforce` freezes dotfiles** (#61). Files in dot-directories now count toward the 500-file limit, so a whole-tree `--enforce` that fitted before may be refused: narrow the scope or pass `--allow-wide`. Anything named `.git`, at any depth, and the lock store are never frozen.
 - **`alock list` prints a `store:` line on STDERR** (#57), with `--json` too. STDOUT is unchanged. A harness that reads both streams as one, or treats any STDERR output as a failure, sees one new line.
 - **A relative `AGENT_LOCK_DIR` is read from the root of the checkout** (#50), not from the working directory. Locks 4.0.0 wrote from a subdirectory sit in a store under that subdirectory and are no longer read: release them before upgrading.
+- **A remote whose password holds an unencoded `@` gets a new lock key** (#76). `https://me:p@ss@github.com/o/r` is named `github.com/o/r`, where 4.0.0 named it `ss@github.com/o/r`. Locks taken under the old name are not seen: release them before upgrading.
 - **An `AGENT_LOCK_BACKEND` that names no backend exits 2** (#62), beside `AGENT_LOCK_REDIS_URL` too, where 4.0.0 read it as `redis`. Set it to `file` or `redis`, or unset it.
 
 ### Added
@@ -37,6 +38,7 @@
 - An `AGENT_LOCK_BACKEND` that names no backend is refused before a virgin checkout is claimed (blank is unset, `filesystem` is `file`), and `switch-backend` can leave a marker that names no backend. (#62)
 - Seven examples that passed without testing what they describe now fail when the behaviour is removed. (#63)
 - `switch-backend filesystem` runs with `AGENT_LOCK_REDIS_URL` set and, given `--discard-locks`, leaves a Redis that no longer answers, and says on STDERR which Redis was not read. A marker that names no backend points at `switch-backend`. (#64)
+- A remote whose password holds an unencoded `@` (`https://me:p@ss@github.com/o/r`) no longer leaks the password's tail into the repository's name, and so into its Redis key, `alock show repo`, `show repos` and every lock record. Its locks are filed under `github.com/o/r`, beside its teammates' clones, where they used to sit under `ss@github.com/o/r` and never met. (#76)
 - Specs run from a git hook no longer rewrite the repository's own `.git/config` ([#51](https://github.com/kigster/agent-lock/issues/51)). Git exports `GIT_DIR` and `GIT_INDEX_FILE` to hooks, so under the lefthook pre-commit job every `git init` and `git remote` a spec ran in a temp directory acted on the real repository: `core.bare` flipped to true and `remote.origin.url` was replaced. `spec_helper.rb` now drops every variable `git rev-parse --local-env-vars` lists, and `lefthook.yml` unsets them as well. `alock` itself ignores them too, so a hook that runs it with `--dir` naming another checkout locks that checkout, not the hook's.
 
 ### Changed
