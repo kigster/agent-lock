@@ -1,0 +1,123 @@
+# frozen_string_literal: true
+
+RSpec.describe Agent::Lock::Record, type: :checkout do
+  subject(:record) { built("rewriting the installer") }
+
+  let(:identity) { Agent::Lock::Identity.new(env: { "AGENT_ID" => "luke-backend" }) }
+  let(:scope) { Agent::Lock::Scope.parse("workflow/**", tree: tree) }
+  let(:heading) { described_class::NOTES_HEADING }
+
+  # A whole notes section, as `alock show` prints one: what an agent pastes
+  # into its intent when it picks up where an earlier lock left off.
+  let(:pasted) { "#{heading}\n- 2026-09-09T21:14:02Z installer rewritten, specs still red" }
+
+  # @param intent [String]
+  # @return [Agent::Lock::Record] a claim, as `acquire` builds one
+  def built(intent) = described_class.build(scope: scope, tree: tree, identity: identity, intent: intent)
+
+  # @param record [Agent::Lock::Record]
+  # @return [Agent::Lock::Record] the record a store hands back for it
+  def stored(record) = described_class.parse(record.to_markdown)
+
+  # @param body [String] everything under the front matter
+  # @return [Agent::Lock::Record] a document some other version of the gem left in the store
+  def left_behind(body)
+    described_class.parse("---\nagent_id: luke-backend\nscope: workflow/**\nstatus: active\n---\n\n#{body}\n")
+  end
+
+  describe ".build" do
+    it "leaves an ordinary intent as it was given" do
+      expect(record.intent).to eq("rewriting the installer")
+    end
+
+    it "leaves the heading alone in the middle of a line" do
+      expect(built("see #{heading} in the plan").intent).to eq("see #{heading} in the plan")
+    end
+
+    it "escapes a line that is the heading, so the words are still there to read" do
+      expect(built("fix docs\n#{pasted}").intent)
+        .to eq("fix docs\n\\#{heading}\n- 2026-09-09T21:14:02Z installer rewritten, specs still red")
+    end
+
+    it "escapes it however much whitespace is around it" do
+      expect(built("fix docs\n  #{heading} \t\r\n- fake").intent).to eq("fix docs\n  \\#{heading} \t\r\n- fake")
+    end
+
+    it "escapes it every time it comes up" do
+      expect(built("#{heading}\n#{heading}").intent).to eq("\\#{heading}\n\\#{heading}")
+    end
+  end
+
+  describe "#notes?" do
+    it "is false for a lock nobody wrote a note in" do
+      expect(record).not_to be_notes
+    end
+
+    it "is true once a note is written, and stays true through the store" do
+      noted = record.note("installer rewritten, specs still red")
+
+      aggregate_failures do
+        expect(noted).to be_notes
+        expect(stored(noted)).to be_notes
+      end
+    end
+
+    it "is true for a note with no text, which the store hands back without its trailing space" do
+      expect(stored(record.note(""))).to be_notes
+    end
+
+    it "is false for an intent that mentions the heading" do
+      expect(built("see #{heading} in the plan")).not_to be_notes
+    end
+
+    it "is false for an intent that holds the heading on a line of its own" do
+      expect(stored(built("fix docs\n#{heading}\n- fake"))).not_to be_notes
+    end
+
+    it "is false for an intent that pastes a whole notes section" do
+      expect(stored(built("fix docs\n\n#{pasted}"))).not_to be_notes
+    end
+
+    # The store strips the body, so whitespace in front of a heading on the
+    # first line is gone by the time the record is read back.
+    it "is false for an intent that opens with a notes section behind whitespace" do
+      expect(stored(built(" \n\t#{pasted}"))).not_to be_notes
+    end
+
+    it "is true for a document 4.0.0 wrote a note in" do
+      expect(left_behind("Rewriting the installer\n\n#{pasted}")).to be_notes
+    end
+
+    it "is false for a document 4.0.0 took with the heading in its intent and no note under it" do
+      expect(left_behind("fix docs\n#{heading}\n- fake")).not_to be_notes
+    end
+  end
+
+  describe "#note" do
+    it "writes the document 4.0.0 reads its notes from" do
+      document = record.note(" installer rewritten ").to_markdown
+
+      expect(document)
+        .to match(/^---\n\nrewriting the installer\n\n#{heading}\n- \S+Z installer rewritten\n\z/)
+    end
+
+    it "appends under the section an earlier note started" do
+      noted = stored(record.note("totals done")).note("specs green")
+
+      aggregate_failures do
+        expect(noted.intent.scan(heading).size).to eq(1)
+        expect(noted.intent).to match(/^- \S+ totals done\n- \S+ specs green\z/)
+      end
+    end
+
+    it "starts its own section under an intent that pasted one" do
+      noted = stored(built("fix docs\n\n#{pasted}")).note("really started")
+
+      aggregate_failures do
+        expect(noted).to be_notes
+        expect(noted.intent.lines.map(&:chomp).count(heading)).to eq(1)
+        expect(noted.intent).to match(/specs still red\n\n#{heading}\n- \S+ really started\z/)
+      end
+    end
+  end
+end

@@ -30,19 +30,56 @@ module Agent
       # dropped first, so no claim is left behind half-enforced.
       class TooBroad < Error; end
 
+      # Path segments no scope may freeze through, at any depth.
+      #
+      # `.git` is git's bookkeeping, not content: with the index or a ref
+      # frozen, `git add` and `git commit` fail with "Operation not
+      # permitted", and a linked worktree whose `.git` file is frozen cannot
+      # be removed. That holds just as well one level down, for a submodule's
+      # `.git` file or the `.git` directory of a clone dropped into the tree,
+      # so those are left alone too, while the files beside them are frozen
+      # like any others. `.` and `..` are a second spelling of a path: `.*`
+      # matches `.` itself, so `.*/**` used to answer `./lib/cli.rb`.
+      UNTOUCHABLE = %w[. .. .git].freeze
+
       module_function
 
       # @return [Boolean]
       def supported? = RUBY_PLATFORM.include?("darwin")
 
+      # Dotfiles match like any other file. Without `FNM_DOTMATCH`, `*` and
+      # `**` skip them, so `conf/.env` stayed writable while the command
+      # reported `conf/**` frozen, and `.env` and credential keys are what
+      # this is most often pointed at. Each file is answered once, since two
+      # alternatives of a brace can match one file, and it would then count
+      # twice toward {LIMIT}.
+      #
       # @param scope [Scope]
       # @param tree [Tree]
       # @return [Array<String>] the files it would freeze, relative to the root
       def matches(scope, tree)
-        Dir.glob(recursive(scope.pattern), base: tree.root, flags: File::FNM_EXTGLOB)
+        store = store_prefix(tree)
+        Dir.glob(recursive(scope.pattern), base: tree.root, flags: File::FNM_EXTGLOB | File::FNM_DOTMATCH)
+           .reject { |rel| rel.split("/").intersect?(UNTOUCHABLE) || (store && rel.start_with?(store)) }
            .select { |rel| File.file?(File.join(tree.root, rel)) }
-           .reject { |rel| rel.start_with?(".git/") }
+           .uniq
            .sort
+      end
+
+      # Where the lock store sits when it sits inside the tree, which it does
+      # outside git for a tree rooted at or above the home directory, and wherever
+      # `$AGENT_LOCK_DIR` says. Inside git it is under `.git`, which is
+      # already left alone. The file store renames a lock into place, and a
+      # frozen lock refuses that, so the freeze that had just run would be
+      # recorded nowhere.
+      #
+      # @param tree [Tree]
+      # @return [String, nil] relative to the root, with a trailing slash;
+      #   nil when the store is outside the tree
+      def store_prefix(tree)
+        dir = tree.store_dir
+        dir = File.realpath(dir) if File.exist?(dir)
+        "#{dir.delete_prefix("#{tree.root}/")}/" if dir.start_with?("#{tree.root}/")
       end
 
       # A trailing `**` means "everything under here" to this gem, and to

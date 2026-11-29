@@ -14,13 +14,21 @@ module Agent
         # The store a tree is bound to now, whatever the caller asked for:
         # the old store is the one that has to be emptied.
         #
+        # A marker that names no backend is bound to nothing either. An older
+        # `alock` wrote AGENT_LOCK_BACKEND into it as typed, every command
+        # since has refused the tree, so no lock was ever taken under that
+        # name, and building it here left the tree with no way out.
+        #
         # @param tree [Tree]
         # @return [Store::FileSystemStore, Store::RedisStore, nil] nil for a
-        #   virgin tree, which is bound to nothing yet
+        #   virgin tree, which is bound to nothing yet, and for a marker
+        #   that names no backend
         # @raise [Store::Unreachable] when the tree is bound to a Redis that does not answer
         def self.current(tree)
           established = Store.recorded(tree)
-          established && Store.build(established, tree, redis_url: Store.named_redis_url)
+          return unless Store::BACKENDS.include?(established)
+
+          Store.build(established, tree, redis_url: Store.named_redis_url)
         end
 
         # The store's mutex for every other verb, which refuses to run in a

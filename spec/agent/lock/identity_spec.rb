@@ -47,7 +47,26 @@ RSpec.describe Agent::Lock::Identity do
     end
 
     it "carries the evidence a later run needs to ask whether it is still alive" do
-      expect(identity.evidence).to include(:pid, :started, :host)
+      expect(identity.evidence).to include(:pid, :started_at, :host)
+    end
+
+    # The start time is hashed into the id, and `ps` prints it in the caller's
+    # time zone: a session run under another TZ signed as somebody else and
+    # no longer recognised its own locks.
+    it "gives the same answer under another TZ" do
+      ids = %w[America/Los_Angeles Asia/Kolkata].map do |zone|
+        with_env("TZ" => zone) { described_class.new(env: {}).id }
+      end
+
+      expect(ids.uniq.size).to eq(1)
+    end
+
+    it "records the same start time under another TZ" do
+      evidence = %w[America/Los_Angeles Asia/Kolkata].map do |zone|
+        with_env("TZ" => zone) { described_class.new(env: {}).evidence[:started_at] }
+      end
+
+      expect(evidence.uniq.size).to eq(1)
     end
   end
 

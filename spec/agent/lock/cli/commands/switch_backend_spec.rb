@@ -208,6 +208,52 @@ RSpec.describe Agent::Lock::CLI::Commands::SwitchBackend do
     end
   end
 
+  # What an older alock left behind: AGENT_LOCK_BACKEND written into the
+  # marker as typed. Every command refuses such a tree, this one included
+  # until now, so the marker had to be deleted by hand.
+  describe "a marker that names no backend" do
+    before do
+      FileUtils.mkdir_p(File.dirname(marker))
+      File.write(marker, "bogus\e[2J\n")
+    end
+
+    it "is still refused by every other command" do
+      command = agent_lock("list")
+
+      expect([command.exit_status, command.stderr]).to match([2, /unknown backend "bogus/])
+    end
+
+    it "is left for the file store, saying what the marker held" do
+      command = agent_lock("switch-backend filesystem")
+
+      aggregate_failures do
+        expect([command.exit_status, command.stdout.strip, bound_to]).to eq([0, "SWITCHED to file", "file"])
+        expect(command.stderr).to include('the marker named "bogus[2J", which is not a backend')
+        expect(command.stderr).not_to include("\e")
+      end
+    end
+
+    it "lets the next command take a lock" do
+      agent_lock("switch-backend filesystem")
+
+      expect(agent_lock("acquire docs")).to have_exit_status(0)
+    end
+
+    it "is left for redis as well" do
+      skip "no Redis on #{url}" unless redis_up
+
+      command = agent_lock("switch-backend redis -u #{url}")
+
+      expect([command.exit_status, command.stdout.strip, bound_to]).to eq([0, "SWITCHED to redis", "redis"])
+    end
+
+    it "stays where it is when the Redis it was sent to does not answer" do
+      command = agent_lock("switch-backend redis -u redis://127.0.0.1:1/0")
+
+      expect([command.exit_status, bound_to]).to eq([2, "bogus\e[2J"])
+    end
+  end
+
   describe "arguments it refuses" do
     it "refuses a backend that is not one" do
       command = agent_lock("switch-backend carrier-pigeon")

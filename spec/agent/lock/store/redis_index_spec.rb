@@ -70,6 +70,37 @@ RSpec.describe Agent::Lock::Store::RedisIndex, type: :checkout do
     end
   end
 
+  # A lock under a label, written straight into Redis, so the label can be
+  # one this version no longer writes.
+  #
+  # @param slug [String] the repository as the label spells it
+  # @param agent [String]
+  # @return [void]
+  def file_under(slug, agent)
+    record = Agent::Lock::Record.new(id: "lib-all-0a1b2c3d", agent_id: agent, scope: "lib/**",
+                                     created_at: Time.now.utc.iso8601, status: Agent::Lock::Record::ACTIVE)
+    redis.set("[alock-v#{major}-#{slug}]-#{"0" * 64}:#{record.id}", record.to_markdown)
+  end
+
+  # The forge shows the repository as `Acme/App`, and that is what gets typed.
+  it "finds a repository named in another case than its label is written in" do
+    file_under("acme/app", "luke-backend")
+
+    aggregate_failures do
+      expect(index.locks("Acme/App").map { |lock| lock.record.agent_id }).to eq(["luke-backend"])
+      expect(index.locks("GitHub.com/ACME/app.git").map { |lock| lock.record.agent_id }).to eq(["luke-backend"])
+      expect(index.locks("acme/application")).to be_empty
+    end
+  end
+
+  # 4.0.0 kept the remote's case in the label. Those locks block nobody on
+  # this version, and `show repos` goes on listing them.
+  it "still opens the label 4.0.0 wrote in the remote's own case" do
+    file_under("Acme/App", "rey-frontend")
+
+    expect(index.locks("acme/app").map { |lock| lock.record.agent_id }).to eq(["rey-frontend"])
+  end
+
   it "counts the keys an older gem left, without the old mutex" do
     redis.set("agent-lock:0f3a:lib-1", "old")
     redis.set("agent-lock-mutex:0f3a", "token")

@@ -69,10 +69,17 @@ module Agent
       # The Redis a facade uses, by the rule `alock` follows: what the
       # caller named, then `AGENT_LOCK_REDIS_URL`, then `REDIS_URL`.
       #
+      # A blank `REDIS_URL` counts as unset, as it does for `alock`
+      # ({Store::RedisStore.candidate_urls}). Taken for a URL, `REDIS_URL=""`
+      # sent a facade to the file store beside a local Redis that `alock`
+      # went on to use, so the two could claim one new checkout for
+      # different backends.
+      #
       # @param redis_url [String, nil] the caller's
       # @return [String]
       def self.redis_url(redis_url = nil)
-        redis_url || Store.named_redis_url || ENV.fetch("REDIS_URL", DEFAULT_REDIS_URL)
+        ambient = ENV.fetch("REDIS_URL", "").strip
+        redis_url || Store.named_redis_url || (ambient.empty? ? DEFAULT_REDIS_URL : ambient)
       end
 
       # @param strategies [Array<String, Symbol>] backends to try, in order:

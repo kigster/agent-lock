@@ -169,6 +169,50 @@ RSpec.describe Agent::Lock::CLI::Commands::TreeCommand do
     end
   end
 
+  # The issue as it was met: one mistyped export, and the checkout answered
+  # every later command with the name it had written into its own marker.
+  describe "AGENT_LOCK_BACKEND" do
+    it "refuses a name that is not a backend with exit 2, and leaves the tree unclaimed" do
+      set_environment_variable("AGENT_LOCK_BACKEND", "bogus")
+
+      command = run_as("alock", "list")
+
+      aggregate_failures do
+        expect(command).to have_exit_status(2)
+        expect(command.stderr)
+          .to eq(%(ERROR: alock: unknown backend "bogus" in AGENT_LOCK_BACKEND, expected file or redis\n))
+        expect(File.exist?(marker)).to be(false)
+      end
+    end
+
+    it "does not get in the way of the next command, once it is spelled right" do
+      set_environment_variable("AGENT_LOCK_BACKEND", "bogus")
+      agent_lock("acquire workflow")
+      set_environment_variable("AGENT_LOCK_BACKEND", "file")
+
+      command = agent_lock("acquire workflow")
+
+      expect([command.exit_status, File.read(marker)]).to eq([0, "file\n"])
+    end
+
+    it "takes filesystem and a stray space, as --locking-strategy does" do
+      set_environment_variable("AGENT_LOCK_BACKEND", "filesystem ")
+
+      command = agent_lock("acquire workflow")
+
+      expect([command.exit_status, File.read(marker)]).to eq([0, "file\n"])
+    end
+
+    it "is unset when it is exported empty, and never leaves an empty marker" do
+      set_environment_variable("AGENT_LOCK_BACKEND", "")
+      allow(Agent::Lock::Store).to receive(:default_backend).and_return("file")
+
+      command = agent_lock("acquire workflow")
+
+      expect([command.exit_status, File.read(marker)]).to eq([0, "file\n"])
+    end
+  end
+
   describe "AGENT_LOCK_REDIS_URL" do
     it "means --redis-url: redis, that one, and exit 2 when nothing answers there" do
       set_environment_variable("AGENT_LOCK_REDIS_URL", dead_url)
