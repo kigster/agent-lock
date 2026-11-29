@@ -716,7 +716,7 @@ The `redis` gem ships as a dependency of this one now, since deciding the defaul
 
 ## Freezing files, on macOS
 
-`acquire --enforce` also runs `chflags uchg` on every matched file, which makes them unwritable by anything, whether it checks for locks or not.
+`acquire --enforce` also runs `chflags uchg` on every matched file, which makes them unwritable by anything, whether it checks for locks or not. Dotfiles and the contents of dot-directories (`conf/.env`) are frozen like any other file. Anything named `.git`, at any depth, and the lock store never are.
 
 ```bash
 alock acquire "config/credentials/**" "keys must not move during the migration" --enforce
