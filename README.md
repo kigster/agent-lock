@@ -726,6 +726,8 @@ alock acquire "config/credentials/**" "keys must not move during the migration" 
 > This is opt-in for three reasons. It's macOS-only, since the Linux equivalent (`chattr +i`) requires root. It denies the holder too, so it suits a freeze rather than a file you are editing. And a session that dies leaves the files frozen, at which point `git checkout` and `rm -rf` start failing with "Operation not permitted".
 >
 > Every frozen path is written into the lock, so `release` and `break` thaw them without needing the process that froze them to still exist.
+>
+> The thaw happens in the checkout that froze the files, whichever worktree the command runs in. A lock taken on another machine can only be thawed there, and a resumed lock does not bring its freeze back.
 
 ## Upgrading to 4.0.0
 
