@@ -62,6 +62,14 @@ clean:
 lefthook:
     {{ rbenv }} lefthook run pre-commit --all-files
 
+# Record demo/alock.gif and demo/alock.mp4 from demo/play.sh, with VHS
+demo:
+    {{ rbenv }} vhs demo/alock.tape
+
+# Play the demo in this terminal, without recording it
+demo-play:
+    {{ rbenv }} bash demo/play.sh
+
 # Print current gem version
 version:
     @echo "{{ version }}"
