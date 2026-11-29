@@ -459,7 +459,7 @@ An agent that runs into this learns who owns the scope and what they are doing, 
 | `workflow`    | The same thing. A directory means everything in it |
 | `lib/cli.rb`  | One file                                           |
 
-Two scopes conflict when one fixed part contains the other. So `workflow/**` conflicts with `workflow/lib/cli.rb`, and `docs/**` does not conflict with `workflow/**`.
+Two scopes conflict when one fixed part contains the other. So `workflow/**` conflicts with `workflow/lib/cli.rb`, and `docs/**` does not conflict with `workflow/**`. Case is ignored when two scopes are compared, on every filesystem, so `README.md` and `readme.md` conflict.
 
 > [!TIP]
 > The rule deliberately refuses more often than it strictly must. Whether two globs can ever match the same path is unpredictable, and guessing wrong costs somebody lost work.
@@ -557,7 +557,7 @@ $ alock list
 | `break <scope>`            | Take a lock from its holder, even a live one            | nothing is locked there                           |
 | `list` (`ls`)              | Every lock in this repository, live and interrupted     | never                                             |
 | `show repos`               | Redis: repositories, lock counts, and the memory used   | never (exit 2 when Redis does not answer)         |
-| `show repo [owner/name]`   | Redis: that repository's locks, and how to break one (`host/owner/name` off GitHub). Without a name, the origin remote of the checkout you are in | never (exit 2 when Redis does not answer)         |
+| `show repo [owner/name]`   | Redis: that repository's locks, and how to break one (`host/owner/name` off GitHub), with the name in any case. Without a name, the origin remote of the checkout you are in | never (exit 2 when Redis does not answer)         |
 | `mine`                     | Locks held by this session and its sub-agents           | never                                             |
 | `release-all`              | Release all of those                                    | never                                             |
 | `switch-backend <store>`   | Bind this checkout to `redis` or `filesystem`           | the old store still holds this checkout's locks   |
@@ -681,7 +681,7 @@ A lock is about a repository and the files in it, not about where a checkout sit
 | One checkout that switched branch after claiming | Yes: the files on disk did not change hands                |
 | A detached HEAD                                  | Only within that checkout, since it has no branch to share |
 
-The repository is named by its `origin` URL, normalized so that `git@github.com:a/b.git` and `https://github.com/a/b` agree. In the scp form (`git@host:path`) everything after the colon is the path, so an all-digit owner such as `git@github.com:123/app.git` is kept; only a URL that opens with a scheme (`ssh://`, `https://`) can carry a port. A repository with no `origin` is named by its root commit, and a directory outside git by its path.
+The repository is named by its `origin` URL, normalized so that `git@github.com:a/b.git` and `https://github.com/a/b` agree. In the scp form (`git@host:path`) everything after the colon is the path, so an all-digit owner such as `git@github.com:123/app.git` is kept; only a URL that opens with a scheme (`ssh://`, `https://`) can carry a port. The whole name is lower-cased, owner and repository included, so `git@github.com:Acme/App.git` and `https://github.com/acme/app` share their locks. A remote that names a directory (`/srv/git/App.git`, `file://...`) keeps its case. A repository with no `origin` is named by its root commit, and a directory outside git by its path.
 
 #### Why this makes it a distributed lock
 

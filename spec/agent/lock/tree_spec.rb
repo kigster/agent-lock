@@ -165,6 +165,48 @@ RSpec.describe Agent::Lock::Tree, type: :checkout do
         .not_to eq(described_class.normalize_remote("git@github.com:456/app.git"))
     end
 
+    # GitHub and GitLab serve `Acme/App` and `acme/app` as one repository, and
+    # a remote keeps whatever case it was cloned with. Only the host used to
+    # be folded, so two clones of one repository kept their locks in two
+    # places and each was told it held the scope.
+    {
+      "GitHub.com" => "Acme/App",
+      "GitLab.Example.com" => "Acme/Platform/App"
+    }.each do |host, path|
+      it "reads every spelling of #{host}/#{path} as the lower-case name" do
+        read = readings(host, path)
+
+        expect(read).to eq(read.transform_values { "#{host}/#{path}".downcase })
+      end
+    end
+
+    it "names a repository alike whatever case its owner and name were typed in" do
+      expect(described_class.normalize_remote("git@github.com:Acme/App.git"))
+        .to eq(described_class.normalize_remote("https://github.com/acme/app"))
+    end
+
+    it "gives two clones whose remotes differ only in case one lock key" do
+      keys = %w[git@github.com:Acme/App.git https://GitHub.com/acme/app].map do |url|
+        described_class.lock_key(repo: described_class.normalize_remote(url), branch: "main", root: "/x", host: "h")
+      end
+
+      expect(keys).to eq(%w[github.com/acme/app@main] * 2)
+    end
+
+    # A path names a directory, not a hosted repository, and a case-sensitive
+    # filesystem keeps `/srv/git/App` and `/srv/git/app` as two of them.
+    # Folding those would file two repositories' locks under one name.
+    it "keeps the case of a remote that names a directory" do
+      paths = {
+        "/srv/git/App.git" => "/srv/git/App",
+        "file:///srv/git/App.git" => "/srv/git/App",
+        "../Mirrors/App.git" => "../Mirrors/App",
+        "Mirrors/App.git" => "Mirrors/App"
+      }
+
+      expect(paths.to_h { |url, _| [url, described_class.normalize_remote(url)] }).to eq(paths)
+    end
+
     it "has nothing to say about a blank remote" do
       expect(described_class.normalize_remote("  ")).to be_nil
     end
