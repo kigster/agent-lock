@@ -13,7 +13,7 @@ compatibility: Requires Ruby 3.2 and later
 
 ## Overview
 
-This skill uses a Ruby Gem`agent-lock` which can be installed using `gem install agent-lock` command. Once installed, it provides both the rich CLI for managing advisory locks on files and folders; as well as a bit more capable Ruby API that can be invoked directly from any Ruby application without having to `fork()/exec()` to run an external shell command. Certainly for usage within a web request cycle the Ruby API is the strongly recommended way of using this the locks, which avoids starting a new process once or more than once per web request. 
+This skill uses a Ruby gem, `agent-lock`, which can be installed using `gem install agent-lock` command. Once installed, it provides both the rich CLI for managing advisory locks on files and folders; as well as a bit more capable Ruby API that can be invoked directly from any Ruby application without having to `fork()/exec()` to run an external shell command. Certainly for usage within a web request cycle the Ruby API is the strongly recommended way of using this the locks, which avoids starting a new process once or more than once per web request. 
 
 Once the gem is installed, its CLI can be invoked via `alock` or via `agent-lock` (those are identical). 
 

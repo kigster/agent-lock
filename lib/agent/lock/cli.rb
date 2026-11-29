@@ -57,7 +57,7 @@ module Agent
         name your locks would carry.
 
         Backends: Redis when one answers on env REDIS_URL (shared across machines),
-        or localhost:6379 (local only). Otherwise a file store inside .git (also
+        or 127.0.0.1:6379 (local only). Otherwise a file store inside .git (also
         local only). The first process in a checkout records the choice. To choose it yourself,
         pass #{COLORS.blue("--locking-strategy redis|filesystem")} (#{COLORS.blue("--redis-url URL")} names the one Redis
         to use), or set #{COLORS.blue("AGENT_LOCK_BACKEND=redis|file")}.

@@ -56,15 +56,17 @@ module Agent
     # @example Redis, falling back to the file store when it does not answer
     #   locks = Agent::Lock::Facade.new(
     #     strategies: %w[redis file],
-    #     redis_url: ENV.fetch("REDIS_URL", "redis://localhost:6379")
+    #     redis_url: ENV.fetch("REDIS_URL", "redis://127.0.0.1:6379/0")
     #   )
     class Facade
       # Tried in this order when the caller does not pass `strategies`.
       DEFAULT_STRATEGIES = %w[redis file].freeze
 
       # Used when `redis_url` is omitted and neither `AGENT_LOCK_REDIS_URL`
-      # nor `REDIS_URL` is set.
-      DEFAULT_REDIS_URL = "redis://localhost:6379"
+      # nor `REDIS_URL` is set. It is the local Redis `alock` itself tries,
+      # by the same constant, so the two cannot drift apart again: this was
+      # `redis://localhost:6379`, a second spelling of the same server.
+      DEFAULT_REDIS_URL = Store::RedisStore::LOCAL_URL
 
       # The Redis a facade uses, by the rule `alock` follows: what the
       # caller named, then `AGENT_LOCK_REDIS_URL`, then `REDIS_URL`.
