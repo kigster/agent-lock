@@ -16,6 +16,7 @@
 - Files frozen with `--enforce` are thawed in the checkout that froze them when their lock is reaped, released, discarded or resumed from another worktree on the same machine. They used to stay `uchg` with no record left to thaw them from.
 - `just clean` no longer fails with exit 127. The `just publish` fallback no longer passes `--no-document`, which `gem push` rejects. `just release` force-pushes only the tag being released, not every local tag.
 - The spec suite no longer reaches Redis database 0 or an exported `REDIS_URL` / `AGENT_LOCK_REDIS_URL`. Every Redis spec runs in the suite's own databases, 15 and 14.
+- `check` answered `YOURS` for a scope only partly covered by the caller's own lock, such as asking about `lib/**` while holding `lib/a.rb`. It now answers `FREE` unless one of the caller's locks contains the whole scope, as `acquire` does.
 
 ### Changed
 
