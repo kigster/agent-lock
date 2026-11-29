@@ -63,14 +63,25 @@ module Agent
             stderr.puts(text)
           end
 
-          # A record is whatever some host sharing the store wrote. A newline
-          # would split a line that is meant to paste as one command, and an
-          # escape sequence would reach the operator's terminal, so nothing
-          # read from a store is printed with a control character in it.
+          # A record is whatever some host sharing the store wrote, so every
+          # field read from one is printed through this. See {Text}.
           #
           # @param text [#to_s]
-          # @return [String] `text` without control characters
-          def printable(text) = text.to_s.gsub(/[[:cntrl:]]/, "")
+          # @param lines [Boolean] keep newlines, for an intent with notes
+          # @return [String] `text` with every control character shown as an escape
+          def printable(text, lines: false) = Text.printable(text, lines:)
+
+          # @param record [Record]
+          # @return [String] its scope, {#printable}
+          def scope_of(record) = printable(record.scope)
+
+          # @param record [Record]
+          # @return [String] its holder, {#printable}
+          def holder_of(record) = printable(record.agent_id)
+
+          # @param text [#to_s] a field that lands inside a suggested command
+          # @return [String] {#printable}, then quoted for a shell
+          def shell(text) = Text.shell(text)
 
           # Hand the result's exit code to the launcher, which exits with it.
           #
@@ -92,12 +103,19 @@ module Agent
           # @return [void]
           def report_held(records, stale_minutes:)
             records.each do |record|
-              warn_(["HELD  #{record.scope}  by #{record.agent_id}  since #{record.created_at}",
-                     tag_for(record, stale_minutes)].compact.join("  "))
-              warn_("      intent: #{record.intent}") unless record.intent.empty?
+              warn_(held_line(record, stale_minutes))
+              warn_("      intent: #{printable(record.intent, lines: true)}") unless record.intent.empty?
               warn_("      frozen: #{record.frozen_paths.size} file(s)") if record.frozen_paths.any?
               warn_stale(record, stale_minutes) if record.stale?(stale_minutes)
             end
+          end
+
+          # @param record [Record]
+          # @param stale_minutes [Integer]
+          # @return [String] who holds it and since when, tagged STALE or INTERRUPTED
+          def held_line(record, stale_minutes)
+            ["HELD  #{scope_of(record)}  by #{holder_of(record)}  since #{printable(record.created_at)}",
+             tag_for(record, stale_minutes)].compact.join("  ")
           end
 
           # One line per record, tagged, so that a line lifted out by `grep`
@@ -111,8 +129,9 @@ module Agent
             return say(JSON.pretty_generate(records.map { |record| as_json(record, stale_minutes) })) if json
 
             records.each do |record|
-              say([record.scope, record.agent_id, record.created_at, tag_for(record, stale_minutes)].compact.join("\t"))
-              say("  #{record.intent}") unless record.intent.empty?
+              say([*[record.scope, record.agent_id, record.created_at].map { |field| printable(field) },
+                   tag_for(record, stale_minutes)].compact.join("\t"))
+              say("  #{printable(record.intent, lines: true)}") unless record.intent.empty?
             end
           end
 
@@ -122,8 +141,8 @@ module Agent
           # @param record [Record] an orphaned lock
           # @return [void]
           def advise_interrupted(record)
-            warn_("  #{program} resume #{record.scope}   # take it back, notes and all")
-            warn_("  #{program} break #{record.scope}    # throw it away and start over")
+            warn_("  #{program} resume #{shell(record.scope)}   # take it back, notes and all")
+            warn_("  #{program} break #{shell(record.scope)}    # throw it away and start over")
           end
 
           # @param record [Record]
@@ -145,7 +164,7 @@ module Agent
           # @return [void]
           def warn_stale(record, stale_minutes)
             warn_("      stale: untouched for over #{stale_minutes} minutes; ask its holder, " \
-                  "or announce it before `#{program} break #{record.scope}`")
+                  "or announce it before `#{program} break #{shell(record.scope)}`")
           end
 
           # `stale` is computed, not stored, so it is added here; `status`

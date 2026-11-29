@@ -27,9 +27,9 @@ module Agent
             result = manager(options).note(scope, text)
 
             case result.status
-            when :noted then say("NOTED #{result.record.scope}")
+            when :noted then say("NOTED #{scope_of(result.record)}")
             when :not_found then warn_("NOT LOCKED #{scope}, take the lock before writing in it")
-            when :refused then warn_("REFUSED: #{result.record.scope} is held by #{result.record.agent_id}")
+            when :refused then warn_("REFUSED: #{scope_of(result.record)} is held by #{holder_of(result.record)}")
             end
 
             finish(result)

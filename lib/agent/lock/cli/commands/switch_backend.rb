@@ -147,7 +147,7 @@ module Agent
           def bind_virgin(tree, target)
             left = Store.recorded(tree)
             unless left.nil? || Store::BACKENDS.include?(left)
-              warn_("note: the marker named #{printable(left).inspect}, which is not a backend, " \
+              warn_("note: the marker named \"#{printable(left)}\", which is not a backend, " \
                     "so no store was checked for locks")
             end
             say("SWITCHED to #{Store.rebind(tree, target.backend)}")
@@ -164,7 +164,7 @@ module Agent
             when :unchanged then report_unchanged(to, url)
             when :switched
               result.records.each do |record|
-                warn_("DISCARDED #{printable(record.scope)}, held by #{printable(record.agent_id)}")
+                warn_("DISCARDED #{scope_of(record)}, held by #{holder_of(record)}")
               end
               say("SWITCHED #{from} -> #{to}")
             when :occupied then report_occupied(result.records, from:, to:)
@@ -193,7 +193,7 @@ module Agent
           def report_occupied(records, from:, to:)
             warn_("REFUSED: #{records.size} lock(s) still live in #{from}, and nobody would read them after the switch")
             records.each do |record|
-              warn_("  #{printable(record.scope)}\t#{printable(record.agent_id)}\t#{printable(record.status)}")
+              warn_("  #{scope_of(record)}\t#{holder_of(record)}\t#{printable(record.status)}")
             end
             warn_("HINT: run '#{program} release-all' or '#{program} break <scope>' for each, " \
                   "or '#{program} switch-backend #{to} --discard-locks' to delete them all")

@@ -41,7 +41,7 @@ module Agent
               # Held, but by you: safe to write, and worth saying which of your
               # own locks covers it rather than a bare "free".
               report_records(result.records, json: json, stale_minutes: stale_minutes)
-              say("YOURS #{result.record.scope}") unless json
+              say("YOURS #{scope_of(result.record)}") unless json
             when :held
               if json
                 report_records(result.records, json: true, stale_minutes: stale_minutes)

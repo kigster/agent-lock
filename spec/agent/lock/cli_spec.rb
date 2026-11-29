@@ -277,8 +277,8 @@ RSpec.describe Agent::Lock::CLI do
         expect(command.stdout).to include("workflow/**")
         expect(command.stdout).to match(%r{docs/\*\*.*interrupted})
         expect(command.stdout).not_to include("got halfway")
-        expect(command.stderr).to include("agent-lock resume docs/**")
-        expect(command.stderr).to include("agent-lock break docs/**")
+        expect(command.stderr).to include("agent-lock resume 'docs/**'")
+        expect(command.stderr).to include("agent-lock break 'docs/**'")
       end
     end
 
@@ -295,7 +295,7 @@ RSpec.describe Agent::Lock::CLI do
         chdir: expand_path(".")
       )
 
-      expect(output.index("docs/**")).to be < output.index("alock resume docs/**")
+      expect(output.index("docs/**")).to be < output.index("alock resume 'docs/**'")
     end
 
     it "lists interrupted work in the table, with its status" do
@@ -503,7 +503,7 @@ RSpec.describe Agent::Lock::CLI do
 
       aggregate_failures do
         expect(command).to have_exit_status(1)
-        expect(command.stderr).to include("alock resume workflow/**")
+        expect(command.stderr).to include("alock resume 'workflow/**'")
         expect(command.stderr).not_to include("agent-lock")
       end
     end

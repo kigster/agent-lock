@@ -47,7 +47,7 @@ module Agent
           # @param record [Record]
           # @return [Array<String>]
           def row(record)
-            [namespace, record.agent_id, record.scope, status(record), held(record)]
+            [namespace, Text.printable(record.agent_id), Text.printable(record.scope), status(record), held(record)]
           end
 
           # The same label a Redis key starts with, brackets aside, so a file
@@ -114,7 +114,7 @@ module Agent
           def progress(record)
             return unless record.notes?
 
-            record.intent.split(Record::NOTES_HEADING, 2).last.to_s.strip
+            Text.printable(record.intent.split(Record::NOTES_HEADING, 2).last.to_s.strip, lines: true)
           end
 
           # @param border [String] the line under the lock row

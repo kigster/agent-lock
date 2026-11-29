@@ -79,10 +79,6 @@ module Agent
             nil
           end
 
-          # @param text [#to_s]
-          # @return [String] {#printable}, then quoted for a shell
-          def shell(text) = Shellwords.shellescape(printable(text))
-
           # The command that drops this lock. `break`, because `release` only
           # works for the session that holds it. The branch is a comment, so
           # the line still pastes: two branches can hold the same scope.
@@ -166,7 +162,7 @@ module Agent
           # @param record [Record]
           # @return [Array<String>]
           def row(record)
-            [printable(record.scope), printable(record.agent_id), held_for(record),
+            [scope_of(record), holder_of(record), held_for(record),
              Store::RedisIndex.alive(record), release_command(record)]
           end
         end

@@ -21,10 +21,10 @@ module Agent
             result = manager(options).release(scope)
 
             case result.status
-            when :released then say("RELEASED #{result.record.scope}")
+            when :released then say("RELEASED #{scope_of(result.record)}")
             when :not_found then say("NOT LOCKED #{scope}")
             when :refused
-              warn_("REFUSED: #{result.record.scope} is held by #{result.record.agent_id}, not you")
+              warn_("REFUSED: #{scope_of(result.record)} is held by #{holder_of(result.record)}, not you")
             end
 
             finish(result)

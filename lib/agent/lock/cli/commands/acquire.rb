@@ -47,7 +47,7 @@ module Agent
           def report(result, stale_minutes)
             case result.status
             when :acquired then report_acquired(result)
-            when :already_mine then say("ALREADY YOURS #{result.record.scope}")
+            when :already_mine then say("ALREADY YOURS #{scope_of(result.record)}")
             when :held
               warn_("REFUSED, do not write here")
               warn_(result.message) if result.message
@@ -64,7 +64,7 @@ module Agent
           # @param record [Record] the parent's lock on this exact scope
           # @return [void]
           def report_parent_scope(record)
-            warn_("REFUSED: #{record.scope} is your parent's (#{record.agent_id}) whole claim; " \
+            warn_("REFUSED: #{scope_of(record)} is your parent's (#{holder_of(record)}) whole claim; " \
                   "claim a narrower scope inside it")
           end
 
@@ -72,7 +72,7 @@ module Agent
           # @return [void]
           def report_acquired(result)
             record = result.record
-            say("ACQUIRED #{record.scope}  (holder: #{record.agent_id})")
+            say("ACQUIRED #{scope_of(record)}  (holder: #{holder_of(record)})")
             say("FROZEN   #{record.frozen_paths.size} file(s)") if record.frozen_paths.any?
             warn_(result.message) if result.message
           end
@@ -83,7 +83,7 @@ module Agent
           # @param record [Record] the orphaned lock on this exact scope
           # @return [void]
           def report_interrupted(record)
-            warn_("INTERRUPTED WORK on #{record.scope}, left by #{record.agent_id}")
+            warn_("INTERRUPTED WORK on #{scope_of(record)}, left by #{holder_of(record)}")
             advise_interrupted(record)
           end
         end

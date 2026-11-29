@@ -15,7 +15,7 @@ module Agent
           # @return [Manager::Result] with every record it released
           def call(**options)
             result = manager(options).release_all
-            result.records.each { |record| say("RELEASED #{record.scope}") }
+            result.records.each { |record| say("RELEASED #{scope_of(record)}") }
             say("Released #{result.records.size} lock(s).")
             finish(result)
           end

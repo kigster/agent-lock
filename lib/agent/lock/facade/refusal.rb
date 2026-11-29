@@ -19,17 +19,18 @@ module Agent
              *result.records.map { |record| Refusal.held_line(record) }].compact.join("\n")
           },
           parent_scope: lambda { |result, _scope|
-            "REFUSED: #{result.record.scope} is your parent's (#{result.record.agent_id}) whole claim; " \
+            record = result.record
+            "REFUSED: #{Refusal.scope_of(record)} is your parent's (#{Refusal.holder_of(record)}) whole claim; " \
               "claim a narrower scope inside it"
           },
           # Manager#rebind can report :interrupted with no record left to name.
           interrupted: lambda { |result, scope|
             record = result.record
-            owner = record ? ", left by #{record.agent_id}" : ""
-            "INTERRUPTED WORK on #{record&.scope || scope}#{owner}; resume it or break it"
+            owner = record ? ", left by #{Refusal.holder_of(record)}" : ""
+            "INTERRUPTED WORK on #{Text.printable(record&.scope || scope)}#{owner}; resume it or break it"
           },
           refused: lambda { |result, _scope|
-            "REFUSED: #{result.record.scope} is held by #{result.record.agent_id}, not you"
+            "REFUSED: #{Refusal.scope_of(result.record)} is held by #{Refusal.holder_of(result.record)}, not you"
           },
           not_found: ->(_result, scope) { "NOT LOCKED #{scope}, take the lock before writing in it" },
           differs: lambda { |result, _scope|
@@ -58,10 +59,18 @@ module Agent
         end
 
         # @param record [Record]
+        # @return [String] its scope, made safe to log ({Text.printable})
+        def scope_of(record) = Text.printable(record.scope)
+
+        # @param record [Record]
+        # @return [String] its holder, made safe to log ({Text.printable})
+        def holder_of(record) = Text.printable(record.agent_id)
+
+        # @param record [Record]
         # @return [String] e.g. "HELD  lib/**  by luke  since 2026-11-25T10:00:00Z  intent: billing"
         def held_line(record)
-          line = "HELD  #{record.scope}  by #{record.agent_id}  since #{record.created_at}"
-          record.intent.empty? ? line : "#{line}  intent: #{record.intent}"
+          line = "HELD  #{scope_of(record)}  by #{holder_of(record)}  since #{Text.printable(record.created_at)}"
+          record.intent.empty? ? line : "#{line}  intent: #{Text.printable(record.intent, lines: true)}"
         end
       end
     end
