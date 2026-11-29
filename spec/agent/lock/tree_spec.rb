@@ -10,6 +10,31 @@ RSpec.describe Agent::Lock::Tree, type: :checkout do
 
   its(:root) { is_expected.to eq(checkout) }
 
+  # A git hook exports GIT_DIR. With it pointing at another repository, the
+  # tree resolved its root from the directory and its git dir from the
+  # variable, and its locks went into the other repository's store.
+  context "when GIT_DIR names another repository" do
+    around do |example|
+      Dir.mktmpdir("agent-lock-other") do |other|
+        system("git", "init", "-q", other, out: File::NULL, err: File::NULL)
+        @other_git_dir = File.realpath(File.join(other, ".git"))
+        with_env("GIT_DIR" => @other_git_dir, "GIT_INDEX_FILE" => File.join(@other_git_dir, "index")) { example.run }
+      end
+    end
+
+    it "keeps its locks in the repository around the directory it was given" do
+      expect(standing.store_dir).to start_with(File.join(checkout, ".git"))
+    end
+  end
+
+  # The list is written out rather than asked of git on every run, so it has
+  # to keep up with the git it runs under.
+  it "unsets every variable git itself counts as local" do
+    local = IO.popen(%w[git rev-parse --local-env-vars], &:readlines).map(&:strip)
+
+    expect(described_class::LOCAL_GIT_ENV).to include(*local)
+  end
+
   # One checkout, one store. `File.expand_path` reads a relative name from the
   # working directory, so the variable used to name a different store wherever
   # a command happened to run, and an empty one named the working directory.

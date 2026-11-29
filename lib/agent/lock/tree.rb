@@ -19,6 +19,22 @@ module Agent
     # Outside a repository the store falls back to `~/.agent-locks`, keyed by a
     # digest of the tree, since there is no `.git` to hide in.
     class Tree
+      # What `git rev-parse --local-env-vars` lists: the variables that point
+      # git at a repository other than the one around the directory it is given.
+      # A git hook exports GIT_DIR and GIT_INDEX_FILE, so `alock` called from a
+      # pre-commit hook, with `--dir` naming another checkout, resolved that
+      # checkout's root but the hook's own git dir, and kept its locks in the
+      # wrong store. Every git call here unsets them: the directory decides.
+      LOCAL_GIT_ENV = %w[
+        GIT_ALTERNATE_OBJECT_DIRECTORIES GIT_CONFIG GIT_CONFIG_PARAMETERS GIT_CONFIG_COUNT
+        GIT_OBJECT_DIRECTORY GIT_DIR GIT_WORK_TREE GIT_IMPLICIT_WORK_TREE GIT_GRAFT_FILE
+        GIT_INDEX_FILE GIT_NO_REPLACE_OBJECTS GIT_REPLACE_REF_BASE GIT_PREFIX
+        GIT_SHALLOW_FILE GIT_COMMON_DIR
+      ].freeze
+
+      # The environment every git call runs with: LOCAL_GIT_ENV unset.
+      GIT_ENV = LOCAL_GIT_ENV.to_h { |name| [name, nil] }.freeze
+
       class << self
         # @param dir [String] anywhere inside the tree
         # @return [Tree]
@@ -289,7 +305,7 @@ module Agent
       # @param args [Array<String>] arguments to `git -C <dir>`
       # @return [String, nil] stripped output, or nil when empty or git failed to run
       def git(*args)
-        out = IO.popen(["git", "-C", @dir, *args], err: File::NULL, &:read).to_s.strip
+        out = IO.popen(GIT_ENV, ["git", "-C", @dir, *args], err: File::NULL, &:read).to_s.strip
         out.empty? ? nil : out
       rescue SystemCallError
         nil
