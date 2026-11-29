@@ -109,6 +109,11 @@ module Agent
       #   elsewhere, nil without an origin remote
       def origin_slug = origin && redis_slug
 
+      # What a remote URL opens with, `ssh://` or `https://`, and an scp-style
+      # remote (`git@host:path`) does not.
+      SCHEME = %r{\A[a-z][a-z0-9+.-]*://}i
+      private_constant :SCHEME
+
       class << self
         # One definition, shared with Record, so that a lock read back from
         # the store is compared on exactly the terms it was written on.
@@ -128,16 +133,24 @@ module Agent
         # `git@github.com:a/b.git`, `ssh://git@github.com:22/a/b`, and
         # `https://user@github.com/a/b.git` all come out as `github.com/a/b`.
         #
+        # Only a URL that starts with a scheme can carry a port. In the scp
+        # form, `[user@]host:path`, whatever follows the colon is the path:
+        # the port used to be stripped from both, so `git@github.com:123/app`
+        # lost its all-digit owner, stopped agreeing with
+        # `https://github.com/123/app`, and shared one name with every other
+        # numeric owner's `app` on that host.
+        #
         # @param url [String, nil]
         # @return [String, nil]
         def normalize_remote(url)
           text = url.to_s.strip
           return nil if text.empty?
 
-          text = text.sub(%r{\A[a-z][a-z0-9+.-]*://}i, "") # scheme
-          text = text.sub(%r{\A[^@/]*@}, "")               # user
-          text = text.sub(%r{\A([^/:]+):\d*/}, '\1/')      # port
-          text = text.sub(%r{\A([^/:]+):(?!/)}, '\1/')     # scp-style host:path
+          url_form = text.match?(SCHEME)
+          text = text.sub(SCHEME, "")
+          text = text.sub(%r{\A[^@/]*@}, "")                       # user
+          text = text.sub(%r{\A([^/:]+):\d*/}, '\1/') if url_form  # port, which only a URL has
+          text = text.sub(%r{\A([^/:]+):/?}, '\1/')                # scp-style host:path
           text = text.delete_suffix("/").delete_suffix(".git").delete_suffix("/")
           host, path = text.split("/", 2)
           path ? "#{host.downcase}/#{path}" : text
@@ -145,11 +158,13 @@ module Agent
       end
 
       # Where the file store keeps this tree's locks: `$AGENT_LOCK_DIR` when
-      # set, else `agent-locks` inside the git common dir (shared by every
-      # worktree), else `~/.agent-locks/<digest of the root>` outside git.
+      # set to anything but blank, else `agent-locks` inside the git common dir
+      # (shared by every worktree), else `~/.agent-locks/<digest of the root>`
+      # outside git.
       # @return [String] where locks for this tree are written
       def store_dir
-        return File.expand_path(ENV["AGENT_LOCK_DIR"]) if ENV["AGENT_LOCK_DIR"]
+        configured = configured_store_dir
+        return configured if configured
         return File.join(common_dir, "agent-locks") if common_dir
 
         File.join(Dir.home, ".agent-locks", ::Digest::SHA256.hexdigest(root)[0, 12])
@@ -179,6 +194,24 @@ module Agent
       end
 
       private
+
+      # `$AGENT_LOCK_DIR`, as one directory for the whole tree.
+      #
+      # It used to be expanded from the working directory. A relative value
+      # (`AGENT_LOCK_DIR=locks`) was then one store in `repo/` and another in
+      # `repo/sub/`: two agents took the same scope and neither saw the other.
+      # An empty value (`export AGENT_LOCK_DIR=`) was the working directory
+      # itself, so the marker, the mutex and every lock file landed among the
+      # tree's own files. A relative value is now read from the root, which is
+      # the same wherever a command runs and whatever `--dir` names, and a
+      # blank one is no value at all. `~` and an absolute path are not
+      # relative, and mean what they always did.
+      #
+      # @return [String, nil] absolute, or nil when the variable is unset or blank
+      def configured_store_dir
+        value = ENV.fetch("AGENT_LOCK_DIR", "")
+        File.expand_path(value, root) unless value.strip.empty?
+      end
 
       # The prefix test that `delete_prefix` alone got wrong: `/repo-other`
       # starts with `/repo`, so the root is matched only whole or up to a slash.

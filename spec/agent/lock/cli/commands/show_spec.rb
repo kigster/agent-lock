@@ -88,6 +88,31 @@ RSpec.describe Agent::Lock::CLI::Commands::Show do
     expect(agent_lock("show repo -u #{url}").stdout).to include("No locks for kigster/laser-cutter.")
   end
 
+  context "when this checkout's locks are in the file store" do
+    before do
+      set_environment_variable("AGENT_LOCK_BACKEND", "file")
+      agent_lock("acquire workflow 'cutting'")
+    end
+
+    it "says so when Redis holds no repository at all" do
+      command = agent_lock("show repos -u #{url}")
+
+      aggregate_failures do
+        expect(command).to have_exit_status(0)
+        expect(command.stdout).to include("No locks in Redis.")
+        expect(command.stdout).to include("file store")
+      end
+    end
+
+    it "says so when Redis holds nothing for this checkout's repository" do
+      expect(agent_lock("show repo -u #{url}").stdout).to include("file store")
+    end
+
+    it "says nothing of it for another repository" do
+      expect(agent_lock("show repo kigster/other -u #{url}").stdout).not_to include("file store")
+    end
+  end
+
   it "asks for owner/name in a checkout with no origin remote" do
     system("git", "-C", expand_path("."), "remote", "remove", "origin", out: File::NULL, err: File::NULL)
 

@@ -1,34 +1,34 @@
 # frozen_string_literal: true
 
+require_relative "listing"
 require_relative "tree_command"
 
 module Agent
   module Lock
     module CLI
       module Commands
-        # Everything in this tree's store, worktree siblings included, since
-        # they share one `.git` and therefore one set of locks.
-        #
-        # Live claims and interrupted work are listed apart. An orphan blocks
-        # nobody, so counting it as held told a reader the tree was busier
-        # than it was, and gave them no way to see which locks were real.
+        # Every lock in this repository. Another repository's locks are not
+        # this command's, even when they share a Redis.
         class List < TreeCommand
-          desc "Every lock in this repository, live and interrupted"
+          desc "Every lock in this repository"
 
           option :json, type: :boolean, default: false, desc: "Print every record as JSON, with status and stale"
+          option :notes, type: :boolean, default: false,
+                         desc: "Print each lock's progress notes on the row under it"
 
-          example ["", "--json"]
+          example ["", "--notes", "--json"]
 
-          # @param options [Hash] `:dir`, `:locking_strategy`, `:redis_url`, `:json`
+          # @param options [Hash] `:dir`, `:locking_strategy`, `:redis_url`, `:json`, `:notes`
           # @return [Manager::Result]
           def call(**options)
             manager = manager(options)
             result = manager.list
+            records = result.records.select { |record| this_repo?(record, manager.tree) }
 
             if options[:json]
-              report_records(result.records, json: true, stale_minutes: manager.stale_minutes)
+              report_records(records, json: true, stale_minutes: manager.stale_minutes)
             else
-              report_listing(result.records, manager.stale_minutes)
+              report_listing(records, manager, notes: options[:notes])
             end
 
             finish(result)
@@ -36,35 +36,30 @@ module Agent
 
           private
 
-          # @param records [Array<Record>]
-          # @param stale_minutes [Integer]
-          # @return [void]
-          def report_listing(records, stale_minutes)
-            held, interrupted = records.partition(&:active?)
-
-            if held.empty?
-              say("No locks held.")
-            else
-              say("Locks held (#{held.size}):")
-              report_records(held, json: false, stale_minutes: stale_minutes)
-            end
-
-            report_interrupted(interrupted, stale_minutes) if interrupted.any?
-          end
-
-          # Each orphan is followed by its two ways out, on STDERR, so what
-          # goes down a pipe is the listing alone.
+          # A record with no repository recorded was written before that
+          # field existed, into this checkout's own store.
           #
-          # @param records [Array<Record>] orphaned locks
-          # @param stale_minutes [Integer]
+          # @param record [Record]
+          # @param tree [Tree]
+          # @return [Boolean]
+          def this_repo?(record, tree) = record.repo.nil? || record.repo == tree.repo
+
+          # @param records [Array<Record>]
+          # @param manager [Manager]
+          # @param notes [Boolean]
           # @return [void]
-          def report_interrupted(records, stale_minutes)
-            say("Interrupted (#{records.size}):")
-            records.each do |record|
-              report_records([record], json: false, stale_minutes: stale_minutes)
-              advise_interrupted(record)
-            end
+          def report_listing(records, manager, notes:)
+            say(file_notice) if records.any? && manager.store.is_a?(Store::FileSystemStore)
+            say(Listing.new(records, tree: manager.tree, stale_minutes: manager.stale_minutes, notes: notes).to_s)
+            records.select(&:orphaned?).each { |record| advise_interrupted(record) }
           end
+
+          # The namespace column is the Redis label, including for a lock that
+          # was written to disk. Without this line, `show repos` looks empty
+          # for a lock `ls` just printed.
+          #
+          # @return [String]
+          def file_notice = "file store: #{program} show reads Redis, not these locks"
         end
       end
     end

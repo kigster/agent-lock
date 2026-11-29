@@ -467,6 +467,34 @@ RSpec.describe "surviving a restart", type: :checkout do
     expect(successor.list.records).to be_empty
   end
 
+  # An agent that pastes a markdown status into its intent has written no
+  # note. Kept as interrupted work, its lock refused the scope to everybody
+  # until somebody ran `break`.
+  it "deletes a lock whose intent holds the notes heading and no note" do
+    luke.acquire("workflow/**", intent: "fix docs\n## Progress\n- 2026-09-09T21:14:02Z pasted from the last run")
+
+    kill(luke)
+
+    aggregate_failures do
+      expect(successor.acquire("workflow/**").status).to eq(:acquired)
+      expect(successor.list.records.map(&:agent_id)).to eq(%w[rey-frontend])
+    end
+  end
+
+  it "keeps a real note written under an intent that holds the notes heading" do
+    luke.acquire("workflow/**", intent: "fix docs\n## Progress\n- 2026-09-09T21:14:02Z pasted from the last run")
+    luke.note("workflow/**", "halfway")
+
+    kill(luke)
+    result = successor.acquire("workflow/**")
+
+    aggregate_failures do
+      expect(result.status).to eq(:interrupted)
+      expect(result.record).to be_orphaned
+      expect(result.record.intent).to include("pasted from the last run").and end_with("halfway")
+    end
+  end
+
   it "points the next agent at the interrupted work rather than overwriting it" do
     luke.acquire("workflow/**")
     luke.note("workflow/**", "halfway")
