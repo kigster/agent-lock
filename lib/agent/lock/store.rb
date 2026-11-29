@@ -73,7 +73,7 @@ module Agent
       def for(tree, backend: nil, redis_url: nil)
         url = redis_url || named_redis_url
         requested = requested_backend(backend, redis_url, url)
-        established = recorded(tree)
+        established = BackendName.marked(recorded(tree), marker_path(tree), offer: requested)
         return build(agreed(established, requested), tree, redis_url: url) if established
 
         establish(tree, requested, url)
