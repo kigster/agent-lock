@@ -12,12 +12,12 @@ redis_version:8.8.0 # success
 # when redis is not running, it return this:
 Could not connect to Redis at 127.0.0.1:6379: Connection refused 
 
-# default backend (redis) if it's available
-AGENT_LOCK_TEST_BACKEND=redis
-bundle exec rspec                                
+# the suite's default backend, the file store (a bare `bundle exec rspec` is the same run)
+AGENT_LOCK_TEST_BACKEND=file bundle exec rspec
 
-# same suite, against (file-system) locking
-AGENT_LOCK_TEST_BACKEND=file bundle exec rspec   
+# same suite, against Redis. The variable goes on the same line as the command:
+# on a line of its own it is a shell variable rspec never sees, and both runs use the file store
+AGENT_LOCK_TEST_BACKEND=redis bundle exec rspec
 
 # lint
 bundle exec rubocop
@@ -33,11 +33,11 @@ A `justfile` exists for the rest (`just lint`, `just test`, `just ci`, `just for
 
 If you add a spec that is inherently about one backend's own on-disk or on-Redis shape (not just the `Store` contract both satisfy), pin it to that backend explicitly regardless of `AGENT_LOCK_TEST_BACKEND` — see `manager_spec.rb`'s "the store the locks live in" block for the pattern.
 
-Redis-backed tests use a fixed test database (`RedisHelpers::TEST_REDIS_URL`, `spec/support/redis.rb`), never whatever `REDIS_URL` happens to be set to in the shell — a `flush_test_redis!` runs after every example. `facade_redis_spec.rb` needs two separate lockers, so it also owns `RedisHelpers::SECOND_TEST_REDIS_URL` (database 14) and flushes that itself. Do not make that depend on an ambient env var again; an unrelated project's `.envrc` exporting `REDIS_URL` is exactly the failure mode that guards against, and it has bitten this exact repo's own tooling (see the git log for "Never let ambient REDIS_URL decide what the suite flushes").
+Redis-backed tests use a fixed test database (`RedisHelpers::TEST_REDIS_URL`, `spec/support/redis.rb`), never whatever `REDIS_URL` happens to be set to in the shell: `spec_helper.rb` overwrites `REDIS_URL` with it and removes `AGENT_LOCK_REDIS_URL` at load, for both backends. On the redis backend a `flush_test_redis!` runs after every example. `facade_redis_spec.rb` needs two separate lockers, so it also owns `RedisHelpers::SECOND_TEST_REDIS_URL` (database 14) and flushes that itself. Do not make that depend on an ambient env var again; an unrelated project's `.envrc` exporting `REDIS_URL` is exactly the failure mode that guards against, and it has bitten this exact repo's own tooling (see the git log for "Never let ambient REDIS_URL decide what the suite flushes").
 
 ## Naming: `FileSystemStore` / `RedisStore`, not `FileSystem` / `Redis`
 
-The two backend classes are named with a `Store` suffix (`Agent::Lock::Store::FileSystemStore`, `Agent::Lock::Store::RedisStore`), deliberately, so that `RedisStore.new` inside `lib/agent/lock/store/redis_store.rb` is never confused with `Redis.new` (the `redis` gem's own client class) at a glance. Any reference to the gem's `Redis` class from inside `Agent::Lock::Store::RedisStore` still needs a leading `::` to escape the enclosing module, but keeping the class itself named `RedisStore` avoids the sharper version of that trap, where an *unqualified* `Redis` inside a class literally named `Redis` silently resolves to itself.
+The two backend classes are named with a `Store` suffix (`Agent::Lock::Store::FileSystemStore`, `Agent::Lock::Store::RedisStore`), deliberately, so that `RedisStore.new` inside `lib/agent/lock/store/redis_store.rb` is never confused with `Redis.new` (the `redis` gem's own client class) at a glance. A reference to the gem's `Redis` class from inside `Agent::Lock::Store::RedisStore` resolves with or without a leading `::`, because nothing in `Agent::Lock::Store` is named `Redis`, and the code uses both spellings (`::Redis.new`, `rescue Redis::CannotConnectError` in `redis_store.rb`, `rescue Redis::CommandError` in `redis_index.rb`). Keeping the class named `RedisStore` is what makes that safe: an *unqualified* `Redis` inside a class literally named `Redis` silently resolves to itself.
 
 ## Backend selection is a security-relevant path
 
