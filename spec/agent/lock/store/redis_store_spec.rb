@@ -104,11 +104,16 @@ RSpec.describe Agent::Lock::Store::RedisStore, type: :checkout do
   end
 
   # The reason to reach for Redis at all: SET NX settles a race between two
-  # machines, which no amount of care with a shared filesystem can.
-  it "lets exactly one of two racing claims win" do
-    results = [store.create(record), store.create(record)]
+  # machines, which no amount of care with a shared filesystem can. Every
+  # claimant has a connection of its own, as two machines would, and all of
+  # them are let go together: two claims one after the other are no race,
+  # and a store that looked first and wrote second passed those.
+  it "lets exactly one of many racing claims win" do
+    claimants = Array.new(16) { Redis.new(url: url).tap(&:ping) }
 
-    expect(results).to contain_exactly(true, false)
+    expect(claim_at_once(claimants, record).count(true)).to eq(1)
+  ensure
+    claimants&.each(&:close)
   end
 
   it "sees the lock in a listing" do
@@ -142,10 +147,18 @@ RSpec.describe Agent::Lock::Store::RedisStore, type: :checkout do
         .to raise_error(Agent::Lock::Store::Mismatch, /live in file, not redis/)
     end
 
+    # No Redis is named here, so the store searches for one, and keeps the
+    # client it finds on the class. Pinned to the test database, and dropped
+    # on both sides: a client found earlier would be handed back without a
+    # search, and this one would otherwise outlive the example.
     it "builds the backend the environment asks for" do
-      with_env("AGENT_LOCK_BACKEND" => "redis") do
-        expect(Agent::Lock::Store.for(tree)).to be_a(described_class)
+      described_class.reset!
+
+      with_env("AGENT_LOCK_BACKEND" => "redis", "REDIS_URL" => url) do
+        expect([Agent::Lock::Store.for(tree), described_class.url]).to match([be_a(described_class), url])
       end
+    ensure
+      described_class.reset!
     end
   end
 
@@ -250,6 +263,21 @@ RSpec.describe Agent::Lock::Store::RedisStore, type: :checkout do
           .to raise_error(Agent::Lock::Error, /AGENT_LOCK_MUTEX_TIMEOUT must be a finite, non-negative number/)
       end
     end
+  end
+
+  # @param claimants [Array<Redis>] one connected client per racing claim
+  # @return [Array<Boolean>] what `create` answered each of them
+  def claim_at_once(claimants, record)
+    gate = Queue.new
+    racing = claimants.map do |client|
+      mine = described_class.new(tree, client: client)
+      Thread.new do
+        gate.pop
+        mine.create(record)
+      end
+    end
+    claimants.size.times { gate << true }
+    racing.map(&:value)
   end
 
   # @return [Integer] the child's pid

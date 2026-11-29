@@ -93,6 +93,41 @@ RSpec.describe Agent::Lock::Store::FileSystemStore, type: :checkout do
     end
   end
 
+  describe "#update" do
+    # A temp file named by pid alone is one file to every thread of a
+    # process: the first rename takes it, and the rest raise Errno::ENOENT.
+    # Manager rewrites only inside the mutex now, so nothing above the store
+    # asks for the per-write name any more, and this is where it is held to.
+    it "lets many threads rewrite one record at once" do
+      scope = Agent::Lock::Scope.parse("workflow/**", tree: tree)
+      identity = Agent::Lock::Identity.new(env: { "AGENT_ID" => "luke-backend" })
+      record = Agent::Lock::Record.build(scope: scope, tree: tree, identity: identity, intent: "installer")
+      store.create(record)
+
+      errors = rewrite_at_once(record, writers: 8, rounds: 25)
+
+      expect([errors, store.find(scope).intent]).to match([[], /\Awriter \d, round 24\z/])
+    end
+  end
+
+  # @return [Array<Exception>] whatever an update raised, across every thread
+  def rewrite_at_once(record, writers:, rounds:)
+    gate = Queue.new
+    threads = Array.new(writers) do |index|
+      Thread.new do
+        gate.pop
+        Array.new(rounds) do |round|
+          store.update(record.with(intent: "writer #{index}, round #{round}"))
+          nil
+        rescue StandardError => e
+          e
+        end.compact
+      end
+    end
+    writers.times { gate << true }
+    threads.flat_map(&:value)
+  end
+
   # @return [Integer] the child's pid
   def fork_incrementer(counter, rounds:)
     fork do

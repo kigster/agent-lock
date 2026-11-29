@@ -53,8 +53,8 @@ ci: lint test-coverage
 
 alias check-all := ci
 
+# Delete .DS_Store files and empty tmp/
 clean:
-    #!/usr/bin/env bash
     @find . -name .DS_Store -delete -print || true
     @rm -rf tmp/*
 
@@ -107,7 +107,7 @@ publish otp="": build
         {{ rbenv }} gem push "{{ gem_file }}" --otp "${otp}"
     else
         echo "rubygems: no OTP available — gem push will prompt if 2FA is required."
-        {{ rbenv }} gem push "{{ gem_file }}" --no-document
+        {{ rbenv }} gem push "{{ gem_file }}"
     fi
 
     # Only reachable when the push succeeded: `set -e` aborts the recipe on a
@@ -115,10 +115,10 @@ publish otp="": build
     echo "published {{ gem_name }} {{ version }} → {{ gem_url }}"
     open "{{ gem_url }}" 2>/dev/null || xdg-open "{{ gem_url }}" 2>/dev/null || true
 
-# Tag v{{ version }}, publish the GH release, & refresh the Homebrew tap.
+# Tag v{{ version }}, force-push that tag, and publish the GitHub release
 release:
     git fetch --tags
     git tag -f "v{{ version }}"
-    git push -f --tags
+    git push -f {{ repo }} "refs/tags/v{{ version }}"
     gh release delete -y "v{{ version }}" --repo {{ repo }} 2>/dev/null || true
     gh release create "v{{ version }}" --generate-notes --repo {{ repo }}

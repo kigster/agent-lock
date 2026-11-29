@@ -1,5 +1,6 @@
 # frozen_string_literal: true
 
+require "socket"
 require "tmpdir"
 
 RSpec.describe Agent::Lock::Facade, type: :checkout do
@@ -32,6 +33,32 @@ RSpec.describe Agent::Lock::Facade, type: :checkout do
       end
     end
 
+    # `alock` skips a blank REDIS_URL (RedisStore.candidate_urls), so a facade
+    # that took it for a URL chose another backend in the same environment.
+    it "takes an empty REDIS_URL for an unset one" do
+      with_env("REDIS_URL" => "") do
+        aggregate_failures do
+          expect(described_class.redis_url).to eq(described_class::DEFAULT_REDIS_URL)
+          expect(described_class.new(strategies: %w[file]).redis_url).to eq(described_class::DEFAULT_REDIS_URL)
+        end
+      end
+    end
+
+    it "takes a REDIS_URL of nothing but whitespace for an unset one" do
+      with_env("REDIS_URL" => " \t\n") do
+        expect(described_class.redis_url).to eq(described_class::DEFAULT_REDIS_URL)
+      end
+    end
+
+    it "still prefers the caller's URL, and AGENT_LOCK_REDIS_URL, to a blank REDIS_URL" do
+      with_env("REDIS_URL" => "", "AGENT_LOCK_REDIS_URL" => "redis://127.0.0.1:1/3") do
+        aggregate_failures do
+          expect(described_class.redis_url).to eq("redis://127.0.0.1:1/3")
+          expect(described_class.redis_url("redis://127.0.0.1:1/4")).to eq("redis://127.0.0.1:1/4")
+        end
+      end
+    end
+
     it "accepts filesystem as a name for the file store" do
       built = described_class.new(strategies: %w[filesystem])
 
@@ -44,10 +71,16 @@ RSpec.describe Agent::Lock::Facade, type: :checkout do
       expect(built.backend_name).to eq("file")
     end
 
+    # A listener, not a dead port: "file" is also the answer when Redis is
+    # tried first and refuses, so only something that sees the attempt can
+    # tell the two orders apart.
     it "does not try redis when file comes first" do
-      built = described_class.new(strategies: %w[file redis], redis_url: "redis://127.0.0.1:1")
+      listener = TCPServer.new("127.0.0.1", 0)
+      built = described_class.new(strategies: %w[file redis], redis_url: "redis://127.0.0.1:#{listener.addr[1]}")
 
-      expect(built.backend_name).to eq("file")
+      expect([built.backend_name, listener.accept_nonblock(exception: false)]).to eq(["file", :wait_readable])
+    ensure
+      listener&.close
     end
 
     it "raises when redis is required and does not answer" do
@@ -251,6 +284,12 @@ RSpec.describe Agent::Lock::Facade, type: :checkout do
       expect(facade.check("workflow/lib/cli.rb", dir: checkout).status).to eq(:mine)
     end
 
+    it "returns free when this identity holds only a narrower scope" do
+      facade.acquire("workflow/lib/cli.rb", dir: checkout)
+
+      expect(facade.check("workflow/**", dir: checkout).status).to eq(:free)
+    end
+
     it "raises when another agent holds it" do
       facade.acquire("workflow/**", dir: checkout)
 
@@ -436,19 +475,24 @@ RSpec.describe Agent::Lock::Facade, type: :checkout do
   end
 
   describe "a host that dies holding a lock" do
+    # @return [Process::Status] a success only when the child took the lock
     def acquire_in_child(holder)
       pid = fork do
-        described_class.new(strategies: %w[file], agent_id: "crashed-host", holder:)
-                       .acquire("workflow/**", dir: checkout)
-        exit!(0)
+        taken = described_class.new(strategies: %w[file], agent_id: "crashed-host", holder:)
+                               .acquire("workflow/**", dir: checkout)
+        exit!(taken.status == :acquired ? 0 : 1)
+      rescue StandardError
+        exit!(1)
       end
-      Process.wait(pid)
+      Process.wait2(pid).last
     end
 
+    # A child that raised before acquiring leaves the scope free as well, so
+    # its exit status is half of the claim.
     it "is reaped, since the lock named the host itself" do
-      acquire_in_child(:process)
+      child = acquire_in_child(:process)
 
-      expect(facade.check("workflow/**", dir: checkout).status).to eq(:free)
+      expect([child.success?, facade.check("workflow/**", dir: checkout).status]).to eq([true, :free])
     end
 
     it "is not reaped with holder: :session while the host's parent lives" do
@@ -513,17 +557,19 @@ RSpec.describe Agent::Lock::Facade, type: :checkout do
       expect(outcomes.count(:refused)).to eq(7)
     end
 
-    # Each list reaps, so every thread rewrites the same orphaned record. A
-    # temp file named after the pid alone was shared by all of them, and
-    # every rename but the first raised Errno::ENOENT.
-    it "lets many threads reap the same orphan at once without raising" do
+    # Each list reaps inside the store mutex, so one thread orphans the
+    # record and the rest find it done: nothing here rewrites one record
+    # from two threads. The temp file name that used to break under that is
+    # covered where it can still happen, in file_system_store_spec's #update.
+    it "lets many threads list a dead holder's lock at once, orphaned with its notes" do
       facade.acquire("workflow/**", "half done", dir: checkout)
       facade.note("workflow/**", "stopped midway", dir: checkout)
       kill_holder(facade)
 
       errors = in_threads(8, 10) { facade.list(dir: checkout) }
+      left = facade.list(dir: checkout).records.map { |record| [record.status, record.intent] }
 
-      expect(errors).to be_empty
+      expect([errors, left]).to match([[], [["orphaned", /stopped midway/]]])
     end
 
     # A note is a read and a write; outside the store mutex, two threads
