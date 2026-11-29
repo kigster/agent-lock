@@ -418,7 +418,7 @@ In order of preference:
 | `CLAUDE_SESSION_ID` | A harness that exports it, since it survives `--resume` |
 | Fingerprint         | None of the above is set                                |
 
-The fingerprint walks up from the current process until it finds an ancestor that is not a shell. That is the `claude` or `codex` process driving the session, or the terminal a person is typing in. Its pid, start time, uid and hostname are hashed into a name like `claude-1f4c8a02`, which stays the same for as long as the session lives and differs from anybody else's.
+The fingerprint walks up from the current process until it finds an ancestor that is not a shell. That is the `claude` or `codex` process driving the session, or the terminal a person is typing in. Its pid, start time (read in UTC, so `TZ` and the locale do not change it), uid and hostname are hashed into a name like `claude-1f4c8a02`, which stays the same for as long as the session lives and differs from anybody else's.
 
 > [!NOTE]
 > The start time is in the hash on purpose. PIDs get recycled, and a new session that lands on a dead one's number should not inherit its locks.
@@ -467,7 +467,7 @@ An agent that runs into this learns who owns the scope and what they are doing, 
 | `workflow`    | The same thing. A directory means everything in it |
 | `lib/cli.rb`  | One file                                           |
 
-Two scopes conflict when one fixed part contains the other. So `workflow/**` conflicts with `workflow/lib/cli.rb`, and `docs/**` does not conflict with `workflow/**`.
+Two scopes conflict when one fixed part contains the other. So `workflow/**` conflicts with `workflow/lib/cli.rb`, and `docs/**` does not conflict with `workflow/**`. Case is ignored when two scopes are compared, on every filesystem, so `README.md` and `readme.md` conflict.
 
 Case is ignored when two scopes are compared, on every filesystem: `README.md` and `readme.md` are one scope, on a case-sensitive filesystem too. A lock keeps the spelling it was taken under.
 
@@ -536,21 +536,22 @@ INTERRUPTED WORK on workflow/**, left by luke-backend
 > [!WARNING]
 > An orphan blocks nobody, but `acquire` will not silently overwrite one, because the notes inside it may be the only record of half-finished work. Choose `resume` or `break`.
 
-A lock whose holder is alive on this machine is never cleared, no matter how old it is. (Two kinds of lock have no process here to ask, and lapse once untouched for the stale window instead: one held on another machine, and one that names no process, such as a lock taken under a `session_name:`. See the Ruby API section.) An agent may legitimately work on one scope for hours, and deleting its lock underneath it would hand its files to the next agent while it is still writing them. Past the stale window `list`, `check` and `mine` tag it `STALE` instead, and taking it is a `break` that somebody announces first.
+A lock whose holder is alive on this machine is never cleared, no matter how old it is. (Two kinds of lock have no process here to ask, and lapse once untouched for the stale window instead: one held on another machine, and one that names no process, such as a lock taken under a `session_name:`. See the Ruby API section.) An agent may legitimately work on one scope for hours, and deleting its lock underneath it would hand its files to the next agent while it is still writing them. Past the stale window `list` marks the row `stale`, and `check` and `mine` tag it `STALE`. Taking it is a `break` that somebody announces first.
+
+`alock list` prints this repository only. The columns are the namespace, the holder, the scope, the status (`active`, `stale`, `interrupted`), and how long the lock has been held. Progress notes stay out of that table unless you pass `--notes`, which prints them on the row underneath. The namespace is the Redis label either way. When the locks are in the file store, the line above the table says so: `show repos` and `show repo` read Redis and will not list them.
 
 ```
 $ alock list
-Locks held (2):
-app/**	orchestrator	2026-09-11T16:04:56Z
-  fanning out
-docs/**	slow-agent	2026-09-11T13:04:55Z	STALE
-  rewriting the guides
-Interrupted (1):
-db/**	crashed-agent	2026-09-11T15:54:55Z	INTERRUPTED
-  splitting the migrations
+┌────────────────────────────┬──────────────┬─────────┬─────────────┬────────┐
+│ Namespace                  │ Holder       │ Scope   │ Status      │ Held   │
+├────────────────────────────┼──────────────┼─────────┼─────────────┼────────┤
+│ alock-v4-kigster/shop      │ orchestrator │ app/**  │ active      │ 2m 10s │
+│ alock-v4-kigster/shop      │ slow-agent   │ docs/** │ stale       │ 3h 01m │
+│ alock-v4-kigster/shop      │ crashed      │ db/**   │ interrupted │ 12m    │
+└────────────────────────────┴──────────────┴─────────┴─────────────┴────────┘
 ```
 
-Only live claims are counted as held. `--json` gives every record its `status` and a `stale` flag.
+`--json` gives every record its `status` and a `stale` flag.
 
 ## Commands
 
@@ -566,7 +567,7 @@ Only live claims are counted as held. `--json` gives every record its `status` a
 | `break <scope>`            | Take a lock from its holder, even a live one            | nothing is locked there                           |
 | `list` (`ls`)              | Every lock in this repository, live and interrupted     | never                                             |
 | `show repos`               | Redis: repositories, lock counts, and the memory used   | never (exit 2 when Redis does not answer)         |
-| `show repo [owner/name]`   | Redis: that repository's locks, and how to break one (`host/owner/name` off GitHub), named in any case. Without a name, the origin remote of the checkout you are in | never (exit 2 when Redis does not answer)         |
+| `show repo [owner/name]`   | Redis: that repository's locks, and how to break one (`host/owner/name` off GitHub), with the name in any case. Without a name, the origin remote of the checkout you are in | never (exit 2 when Redis does not answer)         |
 | `mine`                     | Locks held by this session and its sub-agents           | never                                             |
 | `release-all`              | Release all of those                                    | never                                             |
 | `switch-backend <store>`   | Bind this checkout to `redis` or `filesystem`           | the old store still holds this checkout's locks   |
@@ -622,7 +623,7 @@ Names every command and flag `alock` currently knows, since the script is genera
 
 Redis stores the same documents as the file store, and buys two things a filesystem cannot: its mutex holds across machines, and a TTL (`AGENT_LOCK_TTL_SECONDS`, off by default) expires an abandoned lock without anybody having to reason about liveness. A tree defaults to Redis when one answers, and falls back to the file store, which needs nothing installed, when none does.
 
-The search for a Redis runs in a fixed order: `REDIS_URL` first, when it is set, then `redis://127.0.0.1:6379/0`. A `REDIS_URL` nobody answers on is not the end of it, since the usual reason to set one is a shared instance that is occasionally down, and a local Redis is still a better lock store than the filesystem. Only when neither answers does the tree land on the file store. `alock list` names the store in use on STDERR (`store: redis redis://10.0.0.5:6379/0 (...)`, or the file store's directory), so it is never a guess which one you are on.
+The search for a Redis runs in a fixed order: `REDIS_URL` first, when it is set, then `redis://127.0.0.1:6379/0`. A `REDIS_URL` nobody answers on is not the end of it, since the usual reason to set one is a shared instance that is occasionally down, and a local Redis is still a better lock store than the filesystem. Only when neither answers does the tree land on the file store. `alock list` names the store in use on STDERR (`store: redis redis://10.0.0.5:6379/0 (...)`, or the file store's directory), with `--json` too, so it is never a guess which one you are on.
 
 ```bash
 AGENT_LOCK_BACKEND=redis alock acquire workflow/**   # force it, rather than autodetect
@@ -694,7 +695,7 @@ A lock is about a repository and the files in it, not about where a checkout sit
 | One checkout that switched branch after claiming | Yes: the files on disk did not change hands                |
 | A detached HEAD                                  | Only within that checkout, since it has no branch to share |
 
-The repository is named by its `origin` URL, normalized so that `git@github.com:a/b.git` and `https://github.com/a/b` agree. The name is lower-cased whole, so `Acme/App` and `acme/app` agree too. A remote that names a directory (`/srv/git/App.git`, `file:///srv/git/App.git`) keeps its case. A repository with no `origin` is named by its root commit, and a directory outside git by its path.
+The repository is named by its `origin` URL, normalized so that `git@github.com:a/b.git` and `https://github.com/a/b` agree. In the scp form (`git@host:path`) everything after the colon is the path, so an all-digit owner such as `git@github.com:123/app.git` is kept; only a URL that opens with a scheme (`ssh://`, `https://`) can carry a port. The whole name is lower-cased, owner and repository included, so `git@github.com:Acme/App.git` and `https://github.com/acme/app` share their locks. A remote that names a directory (`/srv/git/App.git`, `file://...`) keeps its case. A repository with no `origin` is named by its root commit, and a directory outside git by its path.
 
 #### Why this makes it a distributed lock
 
@@ -729,7 +730,7 @@ The `redis` gem ships as a dependency of this one now, since deciding the defaul
 
 ## Freezing files, on macOS
 
-`acquire --enforce` also runs `chflags uchg` on every matched file, which makes them unwritable by anything, whether it checks for locks or not. Dotfiles are frozen like any other file; anything named `.git`, at any depth, never is.
+`acquire --enforce` also runs `chflags uchg` on every matched file, which makes them unwritable by anything, whether it checks for locks or not. Dotfiles and the contents of dot-directories (`conf/.env`) are frozen like any other file. Anything named `.git`, at any depth, and the lock store never are.
 
 ```bash
 alock acquire "config/credentials/**" "keys must not move during the migration" --enforce
@@ -738,7 +739,9 @@ alock acquire "config/credentials/**" "keys must not move during the migration" 
 > [!WARNING]
 > This is opt-in for three reasons. It's macOS-only, since the Linux equivalent (`chattr +i`) requires root. It denies the holder too, so it suits a freeze rather than a file you are editing. And a session that dies leaves the files frozen, at which point `git checkout` and `rm -rf` start failing with "Operation not permitted".
 >
-> Every frozen path is written into the lock, so `release` and `break` thaw them without needing the process that froze them to still exist. The thaw happens in the checkout that froze the files, whichever worktree the command runs in. A lock taken on another machine can only be thawed there, and a resumed lock does not bring its freeze back.
+> Every frozen path is written into the lock, so `release` and `break` thaw them without needing the process that froze them to still exist.
+>
+> The thaw happens in the checkout that froze the files, whichever worktree the command runs in. A lock taken on another machine can only be thawed there, and a resumed lock does not bring its freeze back.
 
 ## Upgrading to 4.0.0
 

@@ -73,22 +73,18 @@ RSpec.describe "claiming overlapping scopes at the same moment", type: :checkout
   end
 
   context "with the Redis store" do
-    let(:url) { ENV.fetch("REDIS_URL", "redis://127.0.0.1:6379/15") }
+    # The suite's own database, never REDIS_URL: twenty processes read that
+    # from the shell and ran this race, records and mutexes, in database 0.
+    let(:url) { RedisHelpers::TEST_REDIS_URL }
 
     def build_store = Agent::Lock::Store::RedisStore.new(Agent::Lock::Tree.for(checkout), client: Redis.new(url: url))
 
     before do
-      skip "no Redis on #{url}" unless redis_running?
+      skip "no Redis on #{url}" unless redis_reachable?(url)
     end
 
     after do
-      build_store.then { |store| store.all.each { |record| store.delete(record) } } if redis_running?
-    end
-
-    def redis_running?
-      Redis.new(url: url, timeout: 0.2).ping == "PONG"
-    rescue StandardError
-      false
+      build_store.then { |store| store.all.each { |record| store.delete(record) } } if redis_reachable?(url)
     end
 
     include_examples "no two overlapping claims both win"

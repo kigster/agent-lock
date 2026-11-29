@@ -35,14 +35,16 @@
 - `acquire --enforce` freezes dotfiles and the contents of dot-directories (`conf/.env`, `config/credentials/.key`), which the glob used to skip while reporting the scope frozen. `.git` at any depth and the lock store are never frozen. (#61)
 - An `AGENT_LOCK_BACKEND` that names no backend is refused before a virgin checkout is claimed (blank is unset, `filesystem` is `file`), and `switch-backend` can leave a marker that names no backend. (#62)
 - Seven examples that passed without testing what they describe now fail when the behaviour is removed. (#63)
-- `switch-backend filesystem` runs with `AGENT_LOCK_REDIS_URL` set and, given `--discard-locks`, leaves a Redis that no longer answers. A marker that names no backend points at `switch-backend`. (#64)
+- `switch-backend filesystem` runs with `AGENT_LOCK_REDIS_URL` set and, given `--discard-locks`, leaves a Redis that no longer answers, and says on STDERR which Redis was not read. A marker that names no backend points at `switch-backend`. (#64)
 
 ### Changed
 
+- `alock list` (`ls`) prints this repository's locks as a table: namespace, holder, scope, status (`active`, `stale`, `interrupted`), and how long held. Progress notes are omitted unless `--notes`, which prints them on the row under that lock. `--json` is unchanged. A file-store listing says so above the table: the namespace is the Redis label, and `show` does not read those locks.
+- When Redis has nothing and this checkout's locks are in the file store, `alock show repos` and `alock show repo` say so, and point at `alock list`.
 - The mismatch error reads `this tree's locks live in file, not redis`. The old `release them before switching backends` is gone, since releasing them did not switch anything.
 - **Breaking for Redis users:** a lock key is `[alock-v<major>-<owner>/<repo>]-<sha256>:<id>`. For `github.com/kigster/laser-cutter` on 4.x that label is `[alock-v4-kigster/laser-cutter]`. The SHA-256 is of `repository@branch`, so every worktree on that branch shares it, and a different branch hashes apart. A detached HEAD hashes `host:worktree-path`. `list` still reads every branch under the label, and the mutex is one per repository (`[alock-v4-kigster/laser-cutter]-mutex`), so a checkout that switched branches can still release the lock it took. GitHub keys drop the host. Any other forge keeps it, so `gitlab.com/kigster/laser-cutter` does not share a label with the GitHub repository. Every 4.x release shares the prefix, so hosts on different minors still exclude each other. Only a new major starts another one. Keys written as `agent-lock:<digest>` are not read and not reaped. Release them before upgrading, or delete them by hand when `AGENT_LOCK_TTL_SECONDS` is `0`. The file store is unchanged.
 - **Breaking:** repository names are lower-cased whole (owner and repository, not only the host), so two clones whose remotes differ in case share their locks, and a checkout whose remote has an upper-case letter gets a new lock key. Scopes that differ only in case (`README.md`, `readme.md`) conflict on every filesystem. See "Upgrading from 4.0.0". (#58)
-- `alock list` names the store in use on STDERR (`store: ...`): the file store's directory, or the Redis URL with any password masked and its namespace. It does so in text and with `--json`, as the README said it did. (#57)
+- `alock list` names the store in use on STDERR (`store: ...`): the file store's directory, or the Redis URL with any password masked and its namespace. It does so in text and with `--json`, as the README said it did. STDOUT is unchanged, so `--json` is still a bare array. (#57)
 
 ## [4.0.0] - 2026-11-26
 

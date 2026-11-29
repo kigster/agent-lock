@@ -97,13 +97,19 @@ module Agent
                  .sort_by { |repo| [-repo.count, repo.namespace] }
         end
 
+        # Matched whatever case the name is typed in. A label is written
+        # lower-case (see Tree.normalize_remote), so `Acme/App`, which is how
+        # the forge shows the repository, used to find nothing. The same
+        # match still reaches a label 4.0.0 wrote in the remote's own case,
+        # which no store reads any more and `show repos` goes on listing.
+        #
         # @param slug [String] `owner/name`, a GitHub URL path, or
         #   `host/owner/name` on another forge
         # @return [Array<Lock>]
         # @raise [Error] when `slug` is a bare name
         def locks(slug)
           wanted = self.class.normalize_slug(slug)
-          pattern = /\Aalock-v\d+-#{Regexp.escape(wanted)}\z/
+          pattern = /\Aalock-v\d+-#{Regexp.escape(wanted)}\z/i
           grouped.select { |label, _entries| label.match?(pattern) }
                  .flat_map { |label, entries| entries.map { |entry| Lock.new(entry[:record], label) } }
                  .sort_by { |lock| [lock.record.scope, lock.record.created_at.to_s] }
@@ -124,7 +130,7 @@ module Agent
           here = record.host.nil? || record.host == Socket.gethostname
           return "unknown" unless here && record.pid
 
-          ProcessInfo.alive?(record.pid, started: record.started) ? "yes" : "no"
+          record.alive? ? "yes" : "no"
         end
 
         private

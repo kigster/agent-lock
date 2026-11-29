@@ -117,7 +117,7 @@ RSpec.describe Agent::Lock::Store::RedisStore do
     end
   end
 
-  describe ".for" do
+  describe "Agent::Lock::Store.default_backend" do
     it "lands on the file store when neither Redis answers" do
       redis_refusing(configured)
       redis_refusing(local)

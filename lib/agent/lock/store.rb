@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require_relative "error"
+require_relative "store/backend_name"
 require_relative "store/file_system_store"
 require_relative "store/redis_store"
 require_relative "store/redis_index"
@@ -19,6 +20,9 @@ module Agent
     # marker keeps using it. A virgin tree defaults to Redis when one answers
     # on REDIS_URL or, failing that, on the local default; file when neither
     # does.
+    #
+    # A name that is no backend is refused before any of that, by
+    # {BackendName}, so it never reaches the marker.
     #
     # That default is still never a runtime auto-*switch*: once a marker
     # exists, every later process in that tree is bound to it regardless of
@@ -69,7 +73,7 @@ module Agent
       def for(tree, backend: nil, redis_url: nil)
         url = redis_url || named_redis_url
         requested = requested_backend(backend, redis_url, url)
-        established = recorded(tree)
+        established = BackendName.marked(recorded(tree), marker_path(tree), offer: requested)
         return build(agreed(established, requested), tree, redis_url: url) if established
 
         establish(tree, requested, url)
@@ -90,9 +94,9 @@ module Agent
       # @param redis_url [String, nil] the caller's
       # @param url [String, nil] the Redis named by the caller or the environment
       # @return [String, nil] "file", "redis", or nil for the tree's own choice
-      # @raise [Mismatch]
+      # @raise [Mismatch] also for a name that is not a backend
       def requested_backend(backend, redis_url, url)
-        requested = (backend || ("redis" if redis_url) || ENV.fetch("AGENT_LOCK_BACKEND", nil))&.downcase
+        requested = BackendName.canonical(backend) || ("redis" if redis_url) || BackendName.from_environment
         return requested unless url
         return "redis" unless requested == "file"
 
@@ -106,8 +110,8 @@ module Agent
       def agreed(established, requested)
         return established if requested.nil? || requested == established
 
-        # `requested` may be anything AGENT_LOCK_BACKEND holds. Only a real
-        # backend goes into a command somebody will paste.
+        # `.for` passes on a real backend or none, but this is callable on
+        # its own. Only a real backend goes into a command somebody will paste.
         raise Mismatch.new("this tree's locks live in #{established}, not #{requested}",
                            command: ("switch-backend #{requested}" if BACKENDS.include?(requested)))
       end

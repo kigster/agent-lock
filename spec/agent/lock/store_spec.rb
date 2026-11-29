@@ -53,16 +53,6 @@ RSpec.describe Agent::Lock::Store, type: :checkout do
         .to raise_error(Agent::Lock::Store::Mismatch, /does not go with the file backend/)
     end
 
-    it "refuses a caller that asked for redis and lost the tree to the file store meanwhile" do
-      allow(described_class).to receive(:build).and_wrap_original do |build, name, *rest, **opts|
-        described_class.claim(tree, "file") if name == "redis"
-        name == "redis" ? instance_double(Agent::Lock::Store::RedisStore) : build.call(name, *rest, **opts)
-      end
-
-      expect { described_class.establish(tree, "redis", nil) }
-        .to raise_error(Agent::Lock::Store::Mismatch, /live in file, not redis/)
-    end
-
     it "never searches for another redis when one is named" do
       described_class.claim(tree, "redis")
       expect(Agent::Lock::Store::RedisStore).not_to receive(:create_client)
@@ -86,6 +76,93 @@ RSpec.describe Agent::Lock::Store, type: :checkout do
         expect { described_class.for(tree) }
           .to raise_error(Agent::Lock::Store::Mismatch, /live in file, not redis/)
       end
+    end
+
+    # The variable used to reach the marker as typed, only downcased, and
+    # was checked after: a name that is no backend bricked the checkout,
+    # since every later command read it back and refused it.
+    context "with an AGENT_LOCK_BACKEND that is not spelled file or redis" do
+      before { redis_reachable(false) }
+
+      ["bogus", "files", "file redis"].each do |name|
+        it "refuses #{name.inspect} before it claims the tree" do
+          with_env("AGENT_LOCK_BACKEND" => name) do
+            expect { described_class.for(tree) }.to raise_error(
+              Agent::Lock::Store::Mismatch, /unknown backend #{name.inspect} in AGENT_LOCK_BACKEND, expected file or/
+            )
+          end
+          expect(Dir.glob("#{described_class.marker_path(tree)}*")).to be_empty
+        end
+      end
+
+      it "leaves the tree free for the next command to claim" do
+        with_env("AGENT_LOCK_BACKEND" => "bogus") do
+          expect { described_class.for(tree) }.to raise_error(Agent::Lock::Store::Mismatch)
+        end
+
+        expect(described_class.for(tree)).to be_a(Agent::Lock::Store::FileSystemStore)
+      end
+
+      it "takes filesystem for file, as --locking-strategy does" do
+        with_env("AGENT_LOCK_BACKEND" => "filesystem") { described_class.for(tree) }
+
+        expect(described_class.recorded(tree)).to eq("file")
+      end
+
+      it "takes filesystem for file in a tree that is already on file" do
+        described_class.claim(tree, "file")
+
+        with_env("AGENT_LOCK_BACKEND" => "FileSystem") do
+          expect(described_class.for(tree)).to be_a(Agent::Lock::Store::FileSystemStore)
+        end
+      end
+
+      it "strips it, so a trailing space is not part of the name" do
+        with_env("AGENT_LOCK_BACKEND" => " file \n") { described_class.for(tree) }
+
+        expect(File.read(described_class.marker_path(tree))).to eq("file\n")
+      end
+
+      ["", "  "].each do |blank|
+        it "reads #{blank.inspect} as unset, and records the default" do
+          with_env("AGENT_LOCK_BACKEND" => blank) { described_class.for(tree) }
+
+          expect(File.read(described_class.marker_path(tree))).to eq("file\n")
+        end
+      end
+
+      it "is not read at all when the caller names the backend" do
+        with_env("AGENT_LOCK_BACKEND" => "bogus") do
+          expect(described_class.for(tree, backend: "file")).to be_a(Agent::Lock::Store::FileSystemStore)
+        end
+      end
+    end
+
+    it "refuses a backend the caller names that is not one, before it claims the tree" do
+      expect { described_class.for(tree, backend: "carrier-pigeon") }
+        .to raise_error(Agent::Lock::Store::Mismatch, /unknown backend "carrier-pigeon", expected file or redis/)
+      expect(described_class.recorded(tree)).to be_nil
+    end
+  end
+
+  describe ".agreed" do
+    # `.for` only passes on a real backend now, but `agreed` is callable on
+    # its own, and its hint is a line somebody pastes into a shell.
+    it "offers no command for a requested name that is not a backend" do
+      expect { described_class.agreed("file", "bogus; rm -rf ~") }
+        .to raise_error(Agent::Lock::Store::Mismatch) { |error| expect(error.command).to be_nil }
+    end
+  end
+
+  describe ".establish" do
+    it "refuses a caller that asked for redis and lost the tree to the file store meanwhile" do
+      allow(described_class).to receive(:build).and_wrap_original do |build, name, *rest, **opts|
+        described_class.claim(tree, "file") if name == "redis"
+        name == "redis" ? instance_double(Agent::Lock::Store::RedisStore) : build.call(name, *rest, **opts)
+      end
+
+      expect { described_class.establish(tree, "redis", nil) }
+        .to raise_error(Agent::Lock::Store::Mismatch, /live in file, not redis/)
     end
   end
 
