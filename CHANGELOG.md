@@ -18,6 +18,7 @@
 - The spec suite no longer reaches Redis database 0 or an exported `REDIS_URL` / `AGENT_LOCK_REDIS_URL`. Every Redis spec runs in the suite's own databases, 15 and 14.
 - `check` answered `YOURS` for a scope only partly covered by the caller's own lock, such as asking about `lib/**` while holding `lib/a.rb`. It now answers `FREE` unless one of the caller's locks contains the whole scope, as `acquire` does.
 - A live holder's lock is no longer reaped, and a fingerprint session no longer changes its name, when `alock` runs under another `TZ` or locale. The holder's start time is recorded in UTC as `started_at`, where 4.0.0 stored `ps` output in the caller's time zone and language. Locks taken by 4.0.0 stay valid. The fingerprint id changes once for running sessions that set neither `AGENT_ID` nor `CLAUDE_SESSION_ID`: release such a session's locks before upgrading (`alock release-all`), or clear them afterwards with `alock break <path>`, since they read as another agent's.
+- `acquire --enforce` now freezes dotfiles and the contents of dot-directories (`conf/.env`, `config/credentials/.key`). The glob used to skip them while reporting the scope frozen. `.git` at any depth and the lock store are never frozen.
 
 ### Changed
 
