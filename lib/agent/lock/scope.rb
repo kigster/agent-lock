@@ -17,6 +17,19 @@ module Agent
     # intersect two globs is deliberate: glob intersection has answers nobody
     # can predict, and the failure it would buy is two agents editing one file.
     # This errs the other way, toward refusing work that might have been safe.
+    #
+    # Names are compared with their case folded, on every filesystem. APFS and
+    # NTFS find `README.md` under `readme.md` too, so compared byte for byte
+    # those were two scopes that never met, and two agents each held "the"
+    # file. Asking the checkout's filesystem instead was rejected: a Mac and
+    # a Linux box sharing one Redis would then disagree about whether a lock
+    # is in the way, and the one that cannot see it writes anyway. On a
+    # filesystem that does keep two such files apart, a lock on one now
+    # stands in front of both, which is the same error in the safe direction.
+    #
+    # Only the comparison folds. The pattern stays as it was typed, and so
+    # does the lock id made from it, which is what existing locks are filed
+    # under.
     class Scope
       # A scope the tree cannot honestly lock: empty, or somewhere else. Raised
       # rather than guessed at, since every guess so far locked the wrong thing
@@ -126,9 +139,9 @@ module Agent
       # @param other [Scope]
       # @return [Boolean]
       def conflicts_with?(other)
-        return true if pattern == other.pattern
+        return true if same_as?(other)
 
-        contains?(fixed_part, other.fixed_part) || contains?(other.fixed_part, fixed_part)
+        contains?(folded_fixed_part, other.folded_fixed_part) || contains?(other.folded_fixed_part, folded_fixed_part)
       end
 
       # Whether holding this scope already means holding `other`, which is a
@@ -144,10 +157,22 @@ module Agent
       # @param other [Scope]
       # @return [Boolean]
       def covers?(other)
-        return true if pattern == other.pattern
+        return true if same_as?(other)
 
-        recursive? && contains?(fixed_part, other.fixed_part)
+        recursive? && contains?(folded_fixed_part, other.folded_fixed_part)
       end
+
+      # Whether `other` is this claim, whatever case either was typed in. A
+      # looser question than #==, which is asked of the text: a lock is
+      # stored, and filed, under the spelling its holder used.
+      #
+      # @example
+      #   Scope.new("README.md").same_as?(Scope.new("readme.md"))   # => true
+      #   Scope.new("README.md") == Scope.new("readme.md")          # => false
+      #
+      # @param other [Scope]
+      # @return [Boolean]
+      def same_as?(other) = folded_pattern == other.folded_pattern
 
       # @return [Boolean] the whole tree, or everything under one directory
       def recursive? = [ALL, "#{fixed_part}/#{ALL}"].include?(pattern)
@@ -163,8 +188,20 @@ module Agent
       def to_s = pattern
 
       # @param other [Object]
-      # @return [Boolean] the same pattern, so the same claim
+      # @return [Boolean] the same pattern, letter for letter. The same claim
+      #   in another case is #same_as?
       def ==(other) = other.is_a?(Scope) && pattern == other.pattern
+
+      protected
+
+      # `:fold` rather than a plain downcase, since it is what comparing
+      # without case means past ASCII: it is the folding `casecmp?` does.
+      #
+      # @return [String] the pattern as it is compared, never as it is stored
+      def folded_pattern = @folded_pattern ||= pattern.downcase(:fold)
+
+      # @return [String] {#fixed_part} as it is compared
+      def folded_fixed_part = @folded_fixed_part ||= fixed_part.downcase(:fold)
 
       private
 

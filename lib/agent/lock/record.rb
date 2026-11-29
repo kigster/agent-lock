@@ -41,9 +41,21 @@ module Agent
       # What fences the YAML front matter off from the body.
       SEPARATOR = "---"
 
-      # The heading `note` appends under. Its presence is what makes a dead
-      # holder's lock worth orphaning rather than deleting.
+      # The heading `note` appends under.
       NOTES_HEADING = "## Progress"
+
+      # What `note` leaves in the body: the heading on a line of its own and,
+      # straight under it, an entry that opens with the time it was written.
+      # Finding this, not the heading's words, is what makes a dead holder's
+      # lock worth orphaning rather than deleting: an intent that mentioned
+      # `## Progress` used to pass for notes, and the lock of a holder that
+      # wrote none was kept as interrupted work until somebody broke it.
+      NOTES_SECTION = /^#{Regexp.escape(NOTES_HEADING)}\n- \d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ(?: |$)/
+
+      # A line of an intent that is the heading and nothing else, give or
+      # take the whitespace around it. Matches the empty spot in front of
+      # the `##`, which is where {.escape_heading} puts its backslash.
+      HEADING_LINE = /^[ \t]*\K(?=#{Regexp.escape(NOTES_HEADING)}[ \t\r]*$)/
 
       # @!attribute [r] id
       #   @return [String] `<scope slug>-<digest>`, the same on every clone of a branch
@@ -100,9 +112,24 @@ module Agent
             id: id_for(tree, scope), agent_id: identity.id, parent_agent_id: identity.parent_id,
             scope: scope.to_s, tree: tree.root, repo: tree.repo, branch: tree.branch, worktree: tree.worktree?,
             pid: evidence[:pid], started_at: evidence[:started_at], host: evidence[:host],
-            created_at: Time.now.utc.iso8601, status: ACTIVE, frozen_paths: [], intent: intent
+            created_at: Time.now.utc.iso8601, status: ACTIVE, frozen_paths: [], intent: escape_heading(intent)
           )
         end
+
+        # An intent that cannot pass for notes. The body is one markdown
+        # text, the intent and then the notes, so an intent that pasted a
+        # notes section (the output of `alock show`, say) read as notes
+        # nobody wrote. A line that is the heading gets markdown's own
+        # escape, `\## Progress`: the words stay readable and stop being a
+        # heading, here and in a renderer.
+        #
+        # Stripped first because every store strips the body, which would
+        # otherwise uncover a heading behind leading whitespace only after
+        # this had looked.
+        #
+        # @param intent [String, nil] as the caller gave it
+        # @return [String]
+        def escape_heading(intent) = intent.to_s.strip.gsub(HEADING_LINE) { "\\" }
 
         # Derived from the tree's lock key and the scope so that a second run
         # looking for the same lock finds it without reading every file in the
@@ -201,8 +228,12 @@ module Agent
         with(intent: "#{body}\n- #{Time.now.utc.iso8601} #{text.strip}", updated_at: Time.now.utc.iso8601)
       end
 
+      # Whether {#note} ever wrote in this lock. Asked of {NOTES_SECTION},
+      # the shape `note` writes, rather than of the heading's words, which
+      # an intent can hold without a note under them.
+      #
       # @return [Boolean] whether anything worth keeping was written down
-      def notes? = intent.include?(NOTES_HEADING)
+      def notes? = intent.match?(NOTES_SECTION)
 
       # @return [Scope]
       def scope_object = @scope_object ||= Scope.new(scope)

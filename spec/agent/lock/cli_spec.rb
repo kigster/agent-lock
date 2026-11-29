@@ -218,6 +218,28 @@ RSpec.describe Agent::Lock::CLI do
         expect(command.output).to include("YOURS workflow/**")
       end
     end
+
+    # `acquire` on that scope would write a new lock, so YOURS was a claim
+    # over files the holder had never taken.
+    it "says free, not yours, for a scope wider than the lock the asker holds" do
+      agent_lock("acquire workflow/lib/cli.rb 'one file'")
+
+      command = agent_lock("check 'workflow/**'")
+
+      aggregate_failures do
+        expect(command).to have_exit_status(0)
+        expect(command.output).to include("FREE workflow/**")
+        expect(command.output).not_to include("YOURS")
+      end
+    end
+
+    it "prints an empty JSON array for a scope wider than the lock the asker holds" do
+      agent_lock("acquire workflow/lib/cli.rb 'one file'")
+
+      command = agent_lock("check 'workflow/**' --json")
+
+      expect(JSON.parse(command.output)).to eq([])
+    end
   end
 
   describe "list, mine and release-all" do
@@ -225,8 +247,17 @@ RSpec.describe Agent::Lock::CLI do
       agent_lock("acquire workflow 'one'")
       agent_lock("acquire docs 'two'")
 
+      listing = agent_lock("list").output
+
       aggregate_failures do
-        expect(agent_lock("list").output).to include("Locks held (2)")
+        expect(listing).to include("Namespace")
+        expect(listing).to include("Holder")
+        expect(listing).to include("Scope")
+        expect(listing).to include("Status")
+        expect(listing).to include("Held")
+        expect(listing).to include("workflow/**")
+        expect(listing).to include("docs/**")
+        expect(listing).not_to include("one")
         expect(agent_lock("mine").output).to include("workflow/**")
         expect(agent_lock("release-all").output).to include("Released 2 lock(s)")
         expect(agent_lock("list").output).to include("No locks held")
@@ -243,9 +274,9 @@ RSpec.describe Agent::Lock::CLI do
       command = agent_lock("list")
 
       aggregate_failures do
-        expect(command.stdout).to include("Locks held (1):")
-        expect(command.stdout).to include("Interrupted (1):")
-        expect(command.stdout).to match(%r{^docs/\*\*\tcrashed-agent\t.*\tINTERRUPTED$})
+        expect(command.stdout).to include("workflow/**")
+        expect(command.stdout).to match(%r{docs/\*\*.*interrupted})
+        expect(command.stdout).not_to include("got halfway")
         expect(command.stderr).to include("agent-lock resume docs/**")
         expect(command.stderr).to include("agent-lock break docs/**")
       end
@@ -264,17 +295,17 @@ RSpec.describe Agent::Lock::CLI do
         chdir: expand_path(".")
       )
 
-      expect(output.index("Interrupted (1):")).to be < output.index("alock resume docs/**")
+      expect(output.index("docs/**")).to be < output.index("alock resume docs/**")
     end
 
-    it "says nothing is held when all that is left is interrupted work" do
+    it "lists interrupted work in the table, with its status" do
       plant("docs/**", agent: "crashed-agent", status: Agent::Lock::Record::ORPHANED)
 
       command = agent_lock("list")
 
       aggregate_failures do
-        expect(command.stdout).to include("No locks held.")
-        expect(command.stdout).to include("Interrupted (1):")
+        expect(command.stdout).to include("interrupted")
+        expect(command.stdout).not_to include("No locks held")
       end
     end
 
@@ -285,8 +316,49 @@ RSpec.describe Agent::Lock::CLI do
       lines = agent_lock("list").stdout.lines
 
       aggregate_failures do
-        expect(lines.grep(/^docs/).first).to end_with("\tSTALE\n")
-        expect(lines.grep(/^workflow/).first).not_to include("STALE")
+        expect(lines.find { |line| line.include?("docs/**") }).to include("stale")
+        expect(lines.find { |line| line.include?("workflow/**") }).to include("active")
+      end
+    end
+
+    it "says a file-store listing is not what show reads" do
+      set_environment_variable("AGENT_LOCK_BACKEND", "file")
+      agent_lock("acquire workflow 'one'")
+
+      expect(agent_lock("list").stdout).to include("file store")
+    end
+
+    it "prints progress notes on their own row only when asked" do
+      agent_lock("acquire workflow 'one'")
+      agent_lock("note workflow 'halfway there'")
+
+      plain = agent_lock("list").stdout
+      noted = agent_lock("list --notes").stdout
+
+      aggregate_failures do
+        expect(plain).not_to include("halfway there")
+        expect(plain).not_to include("Progress")
+        expect(noted.index("workflow/**")).to be < noted.index("halfway there")
+        expect(noted).not_to include("## Progress")
+      end
+    end
+
+    it "leaves out a lock that belongs to another repository" do
+      agent_lock("acquire workflow 'one'")
+      cd(".") do
+        tree = Agent::Lock::Tree.for
+        store = Agent::Lock::Store.for(tree)
+        foreign = store.all.first.with(id: "other-deadbeef", scope: "other/**", repo: "github.com/other/repo")
+        store.create(foreign)
+      end
+
+      listing = agent_lock("list").stdout
+      parsed = JSON.parse(agent_lock("list --json").stdout)
+
+      aggregate_failures do
+        expect(listing).to include("workflow/**")
+        expect(listing).not_to include("other/**")
+        expect(parsed.map { |record| record["scope"] }).not_to include("other/**")
       end
     end
 
@@ -308,6 +380,82 @@ RSpec.describe Agent::Lock::CLI do
       plant("workflow/**", agent: "test-agent", age: 3 * 3600)
 
       expect(agent_lock("mine").stdout).to match(%r{^workflow/\*\*\ttest-agent\t.*\tSTALE$})
+    end
+  end
+
+  # The README sends people to `list` to see which store they are on, and a
+  # REDIS_URL that does not answer falls back to another Redis without a
+  # word, so `list` is where that has to show.
+  describe "the store list names" do
+    # @return [String] what the store this example's commands run on calls itself
+    def described
+      cd(".") { Agent::Lock::Store.for(Agent::Lock::Tree.for).describe }
+    end
+
+    it "names the store on STDERR, and leaves STDOUT the listing alone" do
+      agent_lock("acquire workflow 'one'")
+
+      command = agent_lock("list")
+
+      aggregate_failures do
+        expect(command.stderr.lines(chomp: true)).to include("store: #{described}")
+        expect(command.stdout).to include("workflow/**")
+        expect(command.stdout).not_to include(described)
+      end
+    end
+
+    # An empty listing is the one that most needs it: nothing held here, or
+    # the wrong store, look the same without the name.
+    it "names the store when nothing is held" do
+      command = agent_lock("list")
+
+      expect([command.stdout, command.stderr]).to eq(["No locks held.\n", "store: #{described}\n"])
+    end
+
+    it "keeps --json a bare array on STDOUT, and names the store on STDERR" do
+      agent_lock("acquire workflow 'one'")
+
+      command = agent_lock("list --json")
+
+      aggregate_failures do
+        expect(JSON.parse(command.stdout)).to match([a_hash_including("scope" => "workflow/**")])
+        expect(command.stderr.lines(chomp: true)).to include("store: #{described}")
+      end
+    end
+
+    it "names a file store by the directory its locks are in" do
+      set_environment_variable("AGENT_LOCK_BACKEND", "file")
+
+      expect(agent_lock("list").stderr).to match(%r{^store: .*/\.git/agent-locks$})
+    end
+
+    # Pinned to Redis whatever AGENT_LOCK_TEST_BACKEND says, and flushed
+    # here, since the per-example flush only runs on the Redis backend.
+    context "with a Redis whose URL carries a password" do
+      let(:url) { RedisHelpers::TEST_REDIS_URL }
+      # A Redis with no password set takes any password for `default`, so
+      # this URL answers on the same database the suite owns.
+      let(:secret_url) { url.sub("redis://", "redis://default:s3cretpw@") }
+
+      before do
+        skip "no Redis on #{url}" unless redis_reachable?(url)
+        delete_environment_variable("AGENT_LOCK_BACKEND")
+        delete_environment_variable("AGENT_LOCK_REDIS_URL")
+        set_environment_variable("REDIS_URL", url)
+      end
+
+      after { Redis.new(url: url).flushdb if redis_reachable?(url) }
+
+      it "names the Redis and its namespace, and never prints the password" do
+        agent_lock("acquire workflow 'one' -u #{secret_url}")
+
+        outputs = ["list", "list --json"].map { |line| agent_lock("#{line} -u #{secret_url}") }
+
+        aggregate_failures do
+          expect(outputs.map(&:stderr)).to all(start_with("store: redis redis://***@127.0.0.1:6379/15 ([alock-v"))
+          expect(outputs.map(&:output)).to all(satisfy { |text| !text.include?("s3cretpw") })
+        end
+      end
     end
   end
 
