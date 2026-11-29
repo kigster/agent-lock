@@ -4,6 +4,7 @@ require_relative "freeze"
 require_relative "identity"
 require_relative "manager/enforcement"
 require_relative "manager/switch"
+require_relative "manager/thaw"
 require_relative "record"
 require_relative "scope"
 require_relative "store"
@@ -110,14 +111,21 @@ module Agent
       # before its siblings can see it there; to the child, that scope is
       # :free to claim.
       #
+      # Nor does a narrower lock of this session's own, which is the line
+      # `acquire` draws: holding `lib/a.rb` and asking about `lib/**` answered
+      # :mine while `acquire 'lib/**'` wrote a new lock, so the asker wrote
+      # to files nobody had claimed. Only a lock that contains the whole
+      # scope is :mine; anything less is :free, still to be claimed.
+      #
       # @param path [String]
-      # @return [Result] :held, :mine or :free
+      # @return [Result] :held, :mine with this session's locks that contain
+      #   the scope, or :free
       def check(path)
         scope = Scope.parse(path, tree: tree)
         blocking, family = after_reap { conflicts(scope).partition { |record| record.blocks?(identity) } }
         return result(:held, blocking) if blocking.any?
 
-        own = family.select { |record| record.held_by?(identity) }
+        own = covering(scope, family.select { |record| record.held_by?(identity) })
         own.any? ? result(:mine, own) : result(:free, [])
       end
 
@@ -211,7 +219,9 @@ module Agent
           blocking = conflicts(scope).select { |other| other.blocks?(identity) }
           next result(:held, blocking) if blocking.any?
 
-          rebind(record, scope)
+          # Under the orphan's own spelling, which may differ in case from the
+          # one typed here: the id is made from the scope the record states.
+          rebind(record, record.scope_object)
         end
       end
 
@@ -355,25 +365,28 @@ module Agent
         end
       end
 
-      # The frozen paths of a lock taken in another checkout, or on another
-      # machine, name files that are not here. Clearing them would unfreeze
+      # The holder is gone, so what it froze is thawed, in the checkout that
+      # froze it: see {Thaw}. The frozen paths of a lock taken on another
+      # machine name files that are not here. Clearing them would unfreeze
       # this checkout's files of the same name, which may be frozen under a
-      # lock of its own, so they are left alone. An orphan keeps the list, so
-      # the checkout that froze them can still see what to thaw.
+      # lock of its own, so they are left alone, and the orphan keeps the
+      # list, so the machine that froze them can still see what to thaw.
       #
       # @param record [Record]
       # @return [void]
       def orphan(record)
-        local = record.local_to?(tree)
-        Freeze.clear(record.frozen_paths, tree: tree) if local
-        store.update(record.with(status: Record::ORPHANED, frozen_paths: local ? [] : record.frozen_paths,
-                                 updated_at: Time.now.utc.iso8601))
+        unreachable = Thaw.call(record)
+        store.update(record.with(status: Record::ORPHANED, frozen_paths: unreachable, updated_at: Time.now.utc.iso8601))
       end
 
+      # Thawed where the lock was taken, not where this command runs: a lock
+      # from another worktree used to be deleted here with its files still
+      # frozen there, and the list of them went with the record.
+      #
       # @param record [Record]
       # @return [void]
       def drop(record)
-        Freeze.clear(record.frozen_paths, tree: tree) if record.local_to?(tree)
+        Thaw.call(record)
         store.delete(record)
       end
 
@@ -388,29 +401,47 @@ module Agent
       # switched to. `prefer` picks which one a command is after, so `release`
       # finds the lock it owns rather than refusing on somebody else's.
       #
+      # The scan also takes a lock on this scope spelled in another case,
+      # which the id, made from the spelling, cannot find. `acquire` and
+      # `check` answer for `readme.md` with the lock on `README.md`, so
+      # `release` and `note` have to reach that lock by the same name.
+      #
       # @param scope [Scope]
       # @param prefer [Proc, nil] the record wanted when there is a choice
       # @return [Record, nil]
       def locate(scope, prefer: nil)
-        found = [store.find(scope), *store.all.select { |record| record.scope == scope.to_s && record.local_to?(tree) }]
-                .compact.uniq(&:id)
+        found = [store.find(scope), *store.all.select { |record| spelling_of?(scope, record) }].compact.uniq(&:id)
         (prefer && found.find(&prefer)) || found.first
       end
+
+      # @param scope [Scope]
+      # @param record [Record]
+      # @return [Boolean] whether the lock is on this scope, in any case, and
+      #   about this tree: its branch from anywhere, or this very checkout
+      def spelling_of?(scope, record) = record.about?(tree) && record.scope_object.same_as?(scope)
 
       # An orphan made a live claim again, by this session, on this tree's
       # current branch. When the branch moved, the id moves with it: the new
       # record is created first, so a lost race leaves the orphan where it
       # was, and the old one is deleted only once the new one stands.
       #
+      # The freeze does not come back with the claim. An orphan's frozen
+      # paths are relative to the checkout that froze them, and carried into
+      # this one they made the next `release` clear this checkout's flags on
+      # files of the same name while the real ones stayed frozen. So the
+      # resumed lock lists none, and what the orphan still lists is thawed
+      # where this machine can reach it.
+      #
       # @param record [Record] the orphan
       # @param scope [Scope]
       # @return [Result]
       def rebind(record, scope)
-        adopted = record.resumed(tree: tree, scope: scope, identity: identity)
+        adopted = record.resumed(tree: tree, scope: scope, identity: identity).with(frozen_paths: [])
         moved = adopted.id != record.id
         return result(:interrupted, [store.find(scope)].compact) if moved && !store.create(adopted)
 
         moved ? store.delete(record) : store.update(adopted)
+        Thaw.call(record)
         result(:resumed, [adopted])
       end
 

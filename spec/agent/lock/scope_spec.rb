@@ -125,6 +125,82 @@ RSpec.describe Agent::Lock::Scope, type: :checkout do
     end
   end
 
+  # APFS and NTFS, where most checkouts live, find `README.md` under
+  # `readme.md` too. Compared byte for byte, those were two scopes that never
+  # met, and two agents each held "the" file. Names are folded for every
+  # tree, not only the ones on such a filesystem: see Scope's own comment.
+  describe "case" do
+    it "sees one file in two names that differ only in case" do
+      expect(parse["README.md"]).to be_conflicts_with(parse["readme.md"])
+    end
+
+    it "sees a file under a directory that was claimed in another case, from either side" do
+      aggregate_failures do
+        expect(parse["Docs/**"]).to be_conflicts_with(parse["docs/api.md"])
+        expect(parse["docs/API.md"]).to be_conflicts_with(parse["DOCS/**"])
+      end
+    end
+
+    it "folds a letter outside ASCII the way it folds one inside" do
+      expect(parse["docs/R\u00C9SUM\u00C9.md"]).to be_conflicts_with(parse["docs/r\u00E9sum\u00E9.md"])
+    end
+
+    it "still tells two different names apart" do
+      expect(parse["README.md"]).not_to be_conflicts_with(parse["readme.txt"])
+    end
+
+    it "does not take a longer name for something under a shorter one" do
+      expect(parse["Docs/**"]).not_to be_conflicts_with(parse["docs-old/api.md"])
+    end
+
+    it "covers a file under a directory that was claimed in another case" do
+      expect(parse["Workflow/**"]).to be_covers(parse["workflow/lib/CLI.rb"])
+    end
+
+    it "covers its own name in another case, and is the same scope as it" do
+      aggregate_failures do
+        expect(parse["workflow/lib/cli.rb"]).to be_covers(parse["Workflow/Lib/CLI.rb"])
+        expect(parse["workflow/lib/cli.rb"]).to be_same_as(parse["Workflow/Lib/CLI.rb"])
+        expect(parse["workflow/lib/cli.rb"]).not_to be_same_as(parse["workflow/lib/cli.rbs"])
+      end
+    end
+
+    # The lock says what its holder typed, and the id an existing lock was
+    # filed under is made from that, so neither is folded.
+    it "keeps the pattern, and what the lock is filed under, as they were typed" do
+      scope = parse["docs/README.md"]
+
+      aggregate_failures do
+        expect(scope.pattern).to eq("docs/README.md")
+        expect(scope.slug).to eq("docs-README.md")
+        expect(scope).not_to eq(parse["docs/readme.md"])
+      end
+    end
+
+    # Whether the directory is found under its other name is the filesystem's
+    # answer, and decides only how the scope is written down.
+    it "meets a directory typed in another case, whether or not the filesystem finds it there" do
+      typed = parse["WORKFLOW"]
+
+      aggregate_failures do
+        expect(typed.pattern).to eq(case_insensitive?(checkout) ? "WORKFLOW/**" : "WORKFLOW")
+        expect(typed).to be_conflicts_with(parse["workflow/lib/cli.rb"])
+        expect(parse["workflow"]).to be_conflicts_with(typed)
+      end
+    end
+
+    it "is asked about one file, on a filesystem that finds it under either name" do
+      skip "#{checkout} is on a case-sensitive filesystem, where these are two files" unless case_insensitive?(checkout)
+
+      File.write(File.join(checkout, "README.md"), "# stub\n")
+
+      aggregate_failures do
+        expect(File.read(File.join(checkout, "readme.md"))).to eq("# stub\n")
+        expect(parse["README.md"]).to be_conflicts_with(parse["readme.md"])
+      end
+    end
+  end
+
   # Overlapping is not the same as covering. An agent holding one file that
   # asks for the whole tree has not got the whole tree.
   describe "cover" do
