@@ -17,8 +17,11 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
+        # 4.0 is the gemspec's floor (required_ruby_version), which
+        # dry-cli-autocomplete sets. '4.0' is the latest 4.0 patch;
+        # .ruby-version pins the one used locally and by the lint job.
         ruby:
-          - '4.0.10'
+          - '4.0'
           - '4.1.0-preview1'
         backend:
           - file

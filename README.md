@@ -159,7 +159,7 @@ The same commands that are available when you run `alock -h` become methods on a
 There are four ways to get a locker, and each is an instance of the class `Agent::Lock::Facade`:
 
 1. A default version of a local file-system based lock that works great for a single repository work on multiple agents on a single machine. It can be lazy loaded by calling `Agent::Lock.local`
-2. A default version of a distributed lock can be obtained by calling `Agent::Lock.distributed`. It lazily builds a Redis-backed locker, one per URL, from `redis_url:` when given (`Agent::Lock.distributed(redis_url: url)`), else `$AGENT_LOCK_REDIS_URL`, else `$REDIS_URL`, else `redis://localhost:6379`, and raises `Agent::Lock::RedisUnavailableError` when that Redis does not answer.
+2. A default version of a distributed lock can be obtained by calling `Agent::Lock.distributed`. It lazily builds a Redis-backed locker, one per URL, from `redis_url:` when given (`Agent::Lock.distributed(redis_url: url)`), else `$AGENT_LOCK_REDIS_URL`, else `$REDIS_URL`, else `redis://127.0.0.1:6379/0`, and raises `Agent::Lock::RedisUnavailableError` when that Redis does not answer.
 3. `Agent::Lock.facade(**opts)` builds a fresh locker that prefers Redis and falls back to the file store, as `alock` does by default.
 4. And of course you can create any number of `Agent::Lock::Facade` instances by calling its constructor: `@locker = Agent::Lock::Facade.new(**opts)`.
 
@@ -168,7 +168,7 @@ There are four ways to get a locker, and each is an instance of the class `Agent
 | Option           | Default           | Does                                                                                                   |
 | :--------------- | :---------------- | :----------------------------------------------------------------------------------------------------- |
 | `strategies:`    | `%w[redis file]`  | Stores to try, in order. `filesystem` is another name for `file`                                       |
-| `redis_url:`     | see below         | The Redis to use: this, else `$AGENT_LOCK_REDIS_URL`, else `$REDIS_URL`, else `redis://localhost:6379` |
+| `redis_url:`     | see below         | The Redis to use: this, else `$AGENT_LOCK_REDIS_URL`, else `$REDIS_URL`, else `redis://127.0.0.1:6379/0` |
 | `async:`         | `false`           | Adds `#async`, see [Async](#async)                                                                     |
 | `holder:`        | `:process`        | What a lock's liveness is tied to: this Ruby process, or `:session` for `alock`'s rule                 |
 | `session_name:`  | none              | Names the session; its locks are tied to no process and survive restarts                               |
@@ -181,7 +181,7 @@ A list that is only `redis` raises `Agent::Lock::RedisUnavailableError` (a `Runt
 
 A facade and `alock` do not look for Redis the same way:
 
-- A facade uses one URL. With `$REDIS_URL` unset or blank that is `redis://localhost:6379` (`Facade::DEFAULT_REDIS_URL`). When the URL does not answer, the facade goes on to its next strategy, never to another Redis.
+- A facade uses one URL. With `$REDIS_URL` unset or blank that is `redis://127.0.0.1:6379/0` (`Facade::DEFAULT_REDIS_URL`, the same local Redis `alock` tries). When the URL does not answer, the facade goes on to its next strategy, never to another Redis.
 - `alock` tries `$REDIS_URL` when it is set, then `redis://127.0.0.1:6379/0` (`RedisStore::LOCAL_URL`).
 - Both defaults are database 0 of the local Redis, so the two meet there wherever `localhost` resolves to `127.0.0.1`. To be sure, name one URL on both sides: `redis_url:` and `-u`, or `AGENT_LOCK_REDIS_URL` for both.
 
