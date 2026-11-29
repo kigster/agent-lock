@@ -37,6 +37,7 @@
 - An `AGENT_LOCK_BACKEND` that names no backend is refused before a virgin checkout is claimed (blank is unset, `filesystem` is `file`), and `switch-backend` can leave a marker that names no backend. (#62)
 - Seven examples that passed without testing what they describe now fail when the behaviour is removed. (#63)
 - `switch-backend filesystem` runs with `AGENT_LOCK_REDIS_URL` set and, given `--discard-locks`, leaves a Redis that no longer answers, and says on STDERR which Redis was not read. A marker that names no backend points at `switch-backend`. (#64)
+- Specs run from a git hook no longer rewrite the repository's own `.git/config` ([#51](https://github.com/kigster/agent-lock/issues/51)). Git exports `GIT_DIR` and `GIT_INDEX_FILE` to hooks, so under the lefthook pre-commit job every `git init` and `git remote` a spec ran in a temp directory acted on the real repository: `core.bare` flipped to true and `remote.origin.url` was replaced. `spec_helper.rb` now drops every variable `git rev-parse --local-env-vars` lists, and `lefthook.yml` unsets them as well. `alock` itself ignores them too, so a hook that runs it with `--dir` naming another checkout locks that checkout, not the hook's.
 
 ### Changed
 

@@ -625,6 +625,8 @@ Names every command and flag `alock` currently knows, since the script is genera
 | `REDIS_URL`                | unset                                   | A shared Redis, tried before `redis://127.0.0.1:6379/0`                  |
 | `AGENT_LOCK_REDIS_URL`     | unset                                   | The one Redis to use, with no fallback: `--redis-url` for every call     |
 
+`alock` ignores `GIT_DIR`, `GIT_INDEX_FILE`, `GIT_WORK_TREE` and the other variables `git rev-parse --local-env-vars` lists. The checkout is always the one around the working directory, or around `--dir`, so a git hook that runs `alock` against another checkout cannot put its locks into the hook's own repository.
+
 ## Backends
 
 Redis stores the same documents as the file store, and buys two things a filesystem cannot: its mutex holds across machines, and a TTL (`AGENT_LOCK_TTL_SECONDS`, off by default) expires an abandoned lock without anybody having to reason about liveness. A tree defaults to Redis when one answers, and falls back to the file store, which needs nothing installed, when none does.

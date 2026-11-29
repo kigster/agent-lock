@@ -43,6 +43,16 @@ end
 
 require "tmpdir"
 require "agent/lock"
+
+# A git hook exports GIT_DIR and GIT_INDEX_FILE, and lefthook runs this suite
+# from one. Every `git init` and `git remote` a spec ran in a throwaway
+# directory then acted on the real repository instead: `core.bare` flipped to
+# true, `remote.origin.url` became a spelling from a spec table, and every
+# remote-tracking ref went with `git remote remove`. Git itself names the
+# variables, so a new one cannot slip past a list kept here.
+IO.popen(%w[git rev-parse --local-env-vars], err: File::NULL, &:readlines)
+  .map(&:strip).reject(&:empty?)
+  .each { |name| ENV.delete(name) }
 require "open3"
 require "rbconfig"
 require "rspec/its"

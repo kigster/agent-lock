@@ -16,10 +16,16 @@ pre-commit:
             stage_fixed: true
 
           # Only the spec files in this commit; the whole suite belongs to
-          # `just test` and to CI.
+          # `just test` and to CI. Git exports GIT_DIR and GIT_INDEX_FILE to
+          # its hooks, and a spec's `git init` in a temp directory then
+          # rewrote this repository's own .git/config (issue #51).
+          # spec_helper.rb drops them too; this is the second guard. The full
+          # path, because uv installs a ~/.local/bin/env shell script that
+          # shadows env(1), ignores its arguments and exits 0: the job then
+          # ran no specs at all and still reported success.
           - name: rspec
             glob: "spec/**/*_spec.rb"
-            run: bundle exec rspec --format progress {staged_files}
+            run: /usr/bin/env -u GIT_DIR -u GIT_INDEX_FILE -u GIT_WORK_TREE -u GIT_COMMON_DIR -u GIT_PREFIX bundle exec rspec --format progress {staged_files}
 
     - name: gitleaks
       # Scans only staged changes; a non-zero exit blocks the commit. Fails
