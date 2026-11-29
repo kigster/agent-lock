@@ -104,11 +104,16 @@ RSpec.describe Agent::Lock::Store::RedisStore, type: :checkout do
   end
 
   # The reason to reach for Redis at all: SET NX settles a race between two
-  # machines, which no amount of care with a shared filesystem can.
-  it "lets exactly one of two racing claims win" do
-    results = [store.create(record), store.create(record)]
+  # machines, which no amount of care with a shared filesystem can. Every
+  # claimant has a connection of its own, as two machines would, and all of
+  # them are let go together: two claims one after the other are no race,
+  # and a store that looked first and wrote second passed those.
+  it "lets exactly one of many racing claims win" do
+    claimants = Array.new(16) { Redis.new(url: url).tap(&:ping) }
 
-    expect(results).to contain_exactly(true, false)
+    expect(claim_at_once(claimants, record).count(true)).to eq(1)
+  ensure
+    claimants&.each(&:close)
   end
 
   it "sees the lock in a listing" do
@@ -258,6 +263,21 @@ RSpec.describe Agent::Lock::Store::RedisStore, type: :checkout do
           .to raise_error(Agent::Lock::Error, /AGENT_LOCK_MUTEX_TIMEOUT must be a finite, non-negative number/)
       end
     end
+  end
+
+  # @param claimants [Array<Redis>] one connected client per racing claim
+  # @return [Array<Boolean>] what `create` answered each of them
+  def claim_at_once(claimants, record)
+    gate = Queue.new
+    racing = claimants.map do |client|
+      mine = described_class.new(tree, client: client)
+      Thread.new do
+        gate.pop
+        mine.create(record)
+      end
+    end
+    claimants.size.times { gate << true }
+    racing.map(&:value)
   end
 
   # @return [Integer] the child's pid
