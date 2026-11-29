@@ -1,6 +1,6 @@
 ---
 name: agent-lock
-description: Use when several agents or sub-agents write in one checkout or worktree, before creating or editing files there, when launching sub-agents that will also may write files, or when `alock` or `agent-lock` answers REFUSED, HELD, STALE or INTERRUPTED WORK. Use when a software factory is in use that spans more than one server, where the same repo maybe checked out in different locations.
+description: Use when several agents or sub-agents might be working in parallel on overlapping chunks of codebase. It allows you to check if the resources you are launching an agent for are free to be worked on, or locked by some other agent. When launching sub-agents that will also may write files, or when `alock` or `agent-lock` answers REFUSED, HELD, STALE or INTERRUPTED WORK. Use when a software factory is in use that spans more than one server, where the same repo maybe checked out in different locations.
 license: MIT
 metadata:
   version: "4.0.0"
@@ -13,7 +13,7 @@ compatibility: Requires Ruby 3.2 and later
 
 ## Overview
 
-This skill uses a Ruby Gem`agent-lock` which can be installed using `gem install agent-lock` command. Once installed, it provides both the rich CLI for managing advisory locks on files and folders; as well as a bit more capable Ruby API that can be invoked directly from any Ruby application without having to `fork()/exec()` to run an external shell command. Certainly for usage within a web request cycle the Ruby API is the strongly recommended way of using this the locks, which avoids starting a new process once or more than once per web request. 
+This skill uses a Ruby Gem `agent-lock` which can be installed using `gem install agent-lock` command. Once installed, it provides both the rich CLI for managing advisory locks on files and folders; as well as a bit more capable Ruby API that can be invoked directly from any Ruby application without having to `fork()/exec()` to run an external shell command. Certainly for usage within a web request cycle the Ruby API is the strongly recommended way of using this the locks, which avoids starting a new process once or more than once per web request. 
 
 Once the gem is installd, its CLI can be invoked via `alock` or via `agent-lock` (those are identical). 
 
