@@ -32,6 +32,32 @@ RSpec.describe Agent::Lock::Facade, type: :checkout do
       end
     end
 
+    # `alock` skips a blank REDIS_URL (RedisStore.candidate_urls), so a facade
+    # that took it for a URL chose another backend in the same environment.
+    it "takes an empty REDIS_URL for an unset one" do
+      with_env("REDIS_URL" => "") do
+        aggregate_failures do
+          expect(described_class.redis_url).to eq(described_class::DEFAULT_REDIS_URL)
+          expect(described_class.new(strategies: %w[file]).redis_url).to eq(described_class::DEFAULT_REDIS_URL)
+        end
+      end
+    end
+
+    it "takes a REDIS_URL of nothing but whitespace for an unset one" do
+      with_env("REDIS_URL" => " \t\n") do
+        expect(described_class.redis_url).to eq(described_class::DEFAULT_REDIS_URL)
+      end
+    end
+
+    it "still prefers the caller's URL, and AGENT_LOCK_REDIS_URL, to a blank REDIS_URL" do
+      with_env("REDIS_URL" => "", "AGENT_LOCK_REDIS_URL" => "redis://127.0.0.1:1/3") do
+        aggregate_failures do
+          expect(described_class.redis_url).to eq("redis://127.0.0.1:1/3")
+          expect(described_class.redis_url("redis://127.0.0.1:1/4")).to eq("redis://127.0.0.1:1/4")
+        end
+      end
+    end
+
     it "accepts filesystem as a name for the file store" do
       built = described_class.new(strategies: %w[filesystem])
 
@@ -249,6 +275,12 @@ RSpec.describe Agent::Lock::Facade, type: :checkout do
       facade.acquire("workflow/**", dir: checkout)
 
       expect(facade.check("workflow/lib/cli.rb", dir: checkout).status).to eq(:mine)
+    end
+
+    it "returns free when this identity holds only a narrower scope" do
+      facade.acquire("workflow/lib/cli.rb", dir: checkout)
+
+      expect(facade.check("workflow/**", dir: checkout).status).to eq(:free)
     end
 
     it "raises when another agent holds it" do

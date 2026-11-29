@@ -10,6 +10,208 @@ RSpec.describe Agent::Lock::Tree, type: :checkout do
 
   its(:root) { is_expected.to eq(checkout) }
 
+  # One checkout, one store. `File.expand_path` reads a relative name from the
+  # working directory, so the variable used to name a different store wherever
+  # a command happened to run, and an empty one named the working directory.
+  describe "#store_dir" do
+    let(:default_store) { File.join(checkout, ".git", "agent-locks") }
+
+    it "hides inside .git when AGENT_LOCK_DIR is not set" do
+      with_env("AGENT_LOCK_DIR" => nil) { expect(standing.store_dir).to eq(default_store) }
+    end
+
+    # `export AGENT_LOCK_DIR=`, or a wrapper interpolating a variable it never set.
+    ["", " ", "\t \n"].each do |blank|
+      it "reads #{blank.inspect} as not set, rather than as the directory the command runs in" do
+        with_env("AGENT_LOCK_DIR" => blank) do
+          Dir.chdir(File.join(checkout, "workflow")) { expect(standing.store_dir).to eq(default_store) }
+        end
+      end
+    end
+
+    it "leaves an absolute value as it is" do
+      with_env("AGENT_LOCK_DIR" => "/var/tmp/agent-a-locks") do
+        expect(standing.store_dir).to eq("/var/tmp/agent-a-locks")
+      end
+    end
+
+    it "expands ~ to the home directory, not to a folder of that name in the tree" do
+      with_env("AGENT_LOCK_DIR" => "~/agent-a-locks") do
+        expect(standing.store_dir).to eq(File.join(Dir.home, "agent-a-locks"))
+      end
+    end
+
+    context "with a relative value" do
+      around { |example| with_env("AGENT_LOCK_DIR" => "tmp/locks", &example) }
+
+      it "resolves it against the root of the tree" do
+        expect(standing.store_dir).to eq(File.join(checkout, "tmp", "locks"))
+      end
+
+      it "names the same store from a subdirectory of the tree" do
+        expect(described_class.for(File.join(checkout, "workflow", "lib")).store_dir)
+          .to eq(File.join(checkout, "tmp", "locks"))
+      end
+
+      # `--dir` hands the tree a directory the process is not standing in.
+      it "names the same store whatever directory the process itself runs in" do
+        Dir.chdir(Dir.tmpdir) { expect(standing.store_dir).to eq(File.join(checkout, "tmp", "locks")) }
+      end
+    end
+
+    context "outside a git repository" do
+      around do |example|
+        Dir.mktmpdir("agent-lock-plain") do |plain|
+          @plain = File.realpath(plain)
+          example.run
+        end
+      end
+
+      let(:dir) { @plain }
+      let(:home_store) { File.join(Dir.home, ".agent-locks", Digest::SHA256.hexdigest(@plain)[0, 12]) }
+
+      it "falls back to ~/.agent-locks when AGENT_LOCK_DIR is not set" do
+        with_env("AGENT_LOCK_DIR" => nil) { expect(standing.store_dir).to eq(home_store) }
+      end
+
+      it "falls back to ~/.agent-locks for an empty value too" do
+        with_env("AGENT_LOCK_DIR" => "") { expect(standing.store_dir).to eq(home_store) }
+      end
+
+      it "resolves a relative value against the directory, the only root there is" do
+        with_env("AGENT_LOCK_DIR" => "locks") { expect(standing.store_dir).to eq(File.join(@plain, "locks")) }
+      end
+    end
+  end
+
+  describe ".normalize_remote" do
+    # Every way git lets a remote be spelled. Only the ones that open with a
+    # scheme can carry a port: in the scp form whatever follows the colon is
+    # the path, digits or not.
+    let(:forms) do
+      [
+        "%<host>s:%<path>s",
+        "git@%<host>s:%<path>s",
+        "ssh://%<host>s/%<path>s",
+        "ssh://git@%<host>s/%<path>s",
+        "ssh://%<host>s:22/%<path>s",
+        "ssh://git@%<host>s:22/%<path>s",
+        "https://%<host>s/%<path>s",
+        "https://agent-a@%<host>s/%<path>s",
+        "https://%<host>s:8443/%<path>s",
+        "https://agent-a@%<host>s:8443/%<path>s",
+        "git://%<host>s/%<path>s",
+        "git://%<host>s:9418/%<path>s"
+      ]
+    end
+    let(:endings) { ["", ".git", "/", ".git/"] }
+
+    # @param host [String]
+    # @param path [String] owner and name, with any groups between them
+    # @return [Hash{String => String}] each spelling of that repository, and
+    #   what it was read as
+    def readings(host, path)
+      forms.product(endings).to_h do |form, ending|
+        url = format(form, host: host, path: path) + ending
+        [url, described_class.normalize_remote(url)]
+      end
+    end
+
+    # An owner or a group that is all digits is legal on GitHub, and is how a
+    # self-hosted GitLab spells a group or user id. One example covers the 48
+    # spellings of a repository, since every example here pays for a checkout;
+    # a failure prints the ones that were misread.
+    {
+      "github.com" => %w[acme/app 123/app acme/2048 123/456],
+      "gitlab.example.com" => %w[acme/platform/app acme/platform/backend/app 42/app 42/7/app acme/42/app]
+    }.each do |host, paths|
+      paths.each do |path|
+        it "reads every spelling of #{host}/#{path} alike" do
+          read = readings(host, path)
+
+          expect(read).to eq(read.transform_values { "#{host}/#{path}" })
+        end
+      end
+    end
+
+    # The same digits on either side of the one distinction that matters, and
+    # the spellings the table above has no column for.
+    {
+      "ssh://git@git.example.com:2222/app.git" => "git.example.com/app",
+      "git@git.example.com:2222/app.git" => "git.example.com/2222/app",
+      "ssh://git@git.example.com:2222/2222/app.git" => "git.example.com/2222/app",
+      "ssh://git@github.com:/acme/app.git" => "github.com/acme/app",
+      "git@github.com:/acme/app.git" => "github.com/acme/app",
+      "git@github.com:app.git" => "github.com/app",
+      "git@github.com:123" => "github.com/123",
+      "/srv/git/app.git" => "/srv/git/app",
+      "file:///srv/git/123/app.git" => "/srv/git/123/app"
+    }.each do |url, expected|
+      it "reads #{url} as #{expected}" do
+        expect(described_class.normalize_remote(url)).to eq(expected)
+      end
+    end
+
+    # The owner used to be read as a port and dropped over SSH, so the two
+    # clones of one repository kept their locks in two places, and every
+    # numeric owner's `app` on a host shared one.
+    it "names a numeric-owner repository alike over SSH and over HTTPS" do
+      expect(described_class.normalize_remote("git@github.com:123/app.git"))
+        .to eq(described_class.normalize_remote("https://github.com/123/app"))
+    end
+
+    it "keeps two numeric owners of one repository name apart over SSH" do
+      expect(described_class.normalize_remote("git@github.com:123/app.git"))
+        .not_to eq(described_class.normalize_remote("git@github.com:456/app.git"))
+    end
+
+    # GitHub and GitLab serve `Acme/App` and `acme/app` as one repository, and
+    # a remote keeps whatever case it was cloned with. Only the host used to
+    # be folded, so two clones of one repository kept their locks in two
+    # places and each was told it held the scope.
+    {
+      "GitHub.com" => "Acme/App",
+      "GitLab.Example.com" => "Acme/Platform/App"
+    }.each do |host, path|
+      it "reads every spelling of #{host}/#{path} as the lower-case name" do
+        read = readings(host, path)
+
+        expect(read).to eq(read.transform_values { "#{host}/#{path}".downcase })
+      end
+    end
+
+    it "names a repository alike whatever case its owner and name were typed in" do
+      expect(described_class.normalize_remote("git@github.com:Acme/App.git"))
+        .to eq(described_class.normalize_remote("https://github.com/acme/app"))
+    end
+
+    it "gives two clones whose remotes differ only in case one lock key" do
+      keys = %w[git@github.com:Acme/App.git https://GitHub.com/acme/app].map do |url|
+        described_class.lock_key(repo: described_class.normalize_remote(url), branch: "main", root: "/x", host: "h")
+      end
+
+      expect(keys).to eq(%w[github.com/acme/app@main] * 2)
+    end
+
+    # A path names a directory, not a hosted repository, and a case-sensitive
+    # filesystem keeps `/srv/git/App` and `/srv/git/app` as two of them.
+    # Folding those would file two repositories' locks under one name.
+    it "keeps the case of a remote that names a directory" do
+      paths = {
+        "/srv/git/App.git" => "/srv/git/App",
+        "file:///srv/git/App.git" => "/srv/git/App",
+        "../Mirrors/App.git" => "../Mirrors/App",
+        "Mirrors/App.git" => "Mirrors/App"
+      }
+
+      expect(paths.to_h { |url, _| [url, described_class.normalize_remote(url)] }).to eq(paths)
+    end
+
+    it "has nothing to say about a blank remote" do
+      expect(described_class.normalize_remote("  ")).to be_nil
+    end
+  end
+
   describe "#relative" do
     it "takes a path typed from the root as it is" do
       expect(standing.relative("workflow/lib/cli.rb")).to eq("workflow/lib/cli.rb")
