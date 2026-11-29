@@ -361,6 +361,82 @@ RSpec.describe Agent::Lock::CLI do
     end
   end
 
+  # The README sends people to `list` to see which store they are on, and a
+  # REDIS_URL that does not answer falls back to another Redis without a
+  # word, so `list` is where that has to show.
+  describe "the store list names" do
+    # @return [String] what the store this example's commands run on calls itself
+    def described
+      cd(".") { Agent::Lock::Store.for(Agent::Lock::Tree.for).describe }
+    end
+
+    it "names the store on STDERR, and leaves STDOUT the listing alone" do
+      agent_lock("acquire workflow 'one'")
+
+      command = agent_lock("list")
+
+      aggregate_failures do
+        expect(command.stderr.lines(chomp: true)).to include("store: #{described}")
+        expect(command.stdout).to include("workflow/**")
+        expect(command.stdout).not_to include(described)
+      end
+    end
+
+    # An empty listing is the one that most needs it: nothing held here, or
+    # the wrong store, look the same without the name.
+    it "names the store when nothing is held" do
+      command = agent_lock("list")
+
+      expect([command.stdout, command.stderr]).to eq(["No locks held.\n", "store: #{described}\n"])
+    end
+
+    it "keeps --json a bare array on STDOUT, and names the store on STDERR" do
+      agent_lock("acquire workflow 'one'")
+
+      command = agent_lock("list --json")
+
+      aggregate_failures do
+        expect(JSON.parse(command.stdout)).to match([a_hash_including("scope" => "workflow/**")])
+        expect(command.stderr.lines(chomp: true)).to include("store: #{described}")
+      end
+    end
+
+    it "names a file store by the directory its locks are in" do
+      set_environment_variable("AGENT_LOCK_BACKEND", "file")
+
+      expect(agent_lock("list").stderr).to match(%r{^store: .*/\.git/agent-locks$})
+    end
+
+    # Pinned to Redis whatever AGENT_LOCK_TEST_BACKEND says, and flushed
+    # here, since the per-example flush only runs on the Redis backend.
+    context "with a Redis whose URL carries a password" do
+      let(:url) { RedisHelpers::TEST_REDIS_URL }
+      # A Redis with no password set takes any password for `default`, so
+      # this URL answers on the same database the suite owns.
+      let(:secret_url) { url.sub("redis://", "redis://default:s3cretpw@") }
+
+      before do
+        skip "no Redis on #{url}" unless redis_reachable?(url)
+        delete_environment_variable("AGENT_LOCK_BACKEND")
+        delete_environment_variable("AGENT_LOCK_REDIS_URL")
+        set_environment_variable("REDIS_URL", url)
+      end
+
+      after { Redis.new(url: url).flushdb if redis_reachable?(url) }
+
+      it "names the Redis and its namespace, and never prints the password" do
+        agent_lock("acquire workflow 'one' -u #{secret_url}")
+
+        outputs = ["list", "list --json"].map { |line| agent_lock("#{line} -u #{secret_url}") }
+
+        aggregate_failures do
+          expect(outputs.map(&:stderr)).to all(start_with("store: redis redis://***@127.0.0.1:6379/15 ([alock-v"))
+          expect(outputs.map(&:output)).to all(satisfy { |text| !text.include?("s3cretpw") })
+        end
+      end
+    end
+  end
+
   describe "break" do
     it "takes a live lock, loudly" do
       agent_lock("acquire workflow 'one'")

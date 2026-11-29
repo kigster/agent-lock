@@ -4,6 +4,7 @@ require_relative "freeze"
 require_relative "identity"
 require_relative "manager/enforcement"
 require_relative "manager/switch"
+require_relative "manager/thaw"
 require_relative "record"
 require_relative "scope"
 require_relative "store"
@@ -355,25 +356,28 @@ module Agent
         end
       end
 
-      # The frozen paths of a lock taken in another checkout, or on another
-      # machine, name files that are not here. Clearing them would unfreeze
+      # The holder is gone, so what it froze is thawed, in the checkout that
+      # froze it: see {Thaw}. The frozen paths of a lock taken on another
+      # machine name files that are not here. Clearing them would unfreeze
       # this checkout's files of the same name, which may be frozen under a
-      # lock of its own, so they are left alone. An orphan keeps the list, so
-      # the checkout that froze them can still see what to thaw.
+      # lock of its own, so they are left alone, and the orphan keeps the
+      # list, so the machine that froze them can still see what to thaw.
       #
       # @param record [Record]
       # @return [void]
       def orphan(record)
-        local = record.local_to?(tree)
-        Freeze.clear(record.frozen_paths, tree: tree) if local
-        store.update(record.with(status: Record::ORPHANED, frozen_paths: local ? [] : record.frozen_paths,
-                                 updated_at: Time.now.utc.iso8601))
+        unreachable = Thaw.call(record)
+        store.update(record.with(status: Record::ORPHANED, frozen_paths: unreachable, updated_at: Time.now.utc.iso8601))
       end
 
+      # Thawed where the lock was taken, not where this command runs: a lock
+      # from another worktree used to be deleted here with its files still
+      # frozen there, and the list of them went with the record.
+      #
       # @param record [Record]
       # @return [void]
       def drop(record)
-        Freeze.clear(record.frozen_paths, tree: tree) if record.local_to?(tree)
+        Thaw.call(record)
         store.delete(record)
       end
 
@@ -402,15 +406,23 @@ module Agent
       # record is created first, so a lost race leaves the orphan where it
       # was, and the old one is deleted only once the new one stands.
       #
+      # The freeze does not come back with the claim. An orphan's frozen
+      # paths are relative to the checkout that froze them, and carried into
+      # this one they made the next `release` clear this checkout's flags on
+      # files of the same name while the real ones stayed frozen. So the
+      # resumed lock lists none, and what the orphan still lists is thawed
+      # where this machine can reach it.
+      #
       # @param record [Record] the orphan
       # @param scope [Scope]
       # @return [Result]
       def rebind(record, scope)
-        adopted = record.resumed(tree: tree, scope: scope, identity: identity)
+        adopted = record.resumed(tree: tree, scope: scope, identity: identity).with(frozen_paths: [])
         moved = adopted.id != record.id
         return result(:interrupted, [store.find(scope)].compact) if moved && !store.create(adopted)
 
         moved ? store.delete(record) : store.update(adopted)
+        Thaw.call(record)
         result(:resumed, [adopted])
       end
 
