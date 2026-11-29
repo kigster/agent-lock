@@ -142,10 +142,18 @@ RSpec.describe Agent::Lock::Store::RedisStore, type: :checkout do
         .to raise_error(Agent::Lock::Store::Mismatch, /live in file, not redis/)
     end
 
+    # No Redis is named here, so the store searches for one, and keeps the
+    # client it finds on the class. Pinned to the test database, and dropped
+    # on both sides: a client found earlier would be handed back without a
+    # search, and this one would otherwise outlive the example.
     it "builds the backend the environment asks for" do
-      with_env("AGENT_LOCK_BACKEND" => "redis") do
-        expect(Agent::Lock::Store.for(tree)).to be_a(described_class)
+      described_class.reset!
+
+      with_env("AGENT_LOCK_BACKEND" => "redis", "REDIS_URL" => url) do
+        expect([Agent::Lock::Store.for(tree), described_class.url]).to match([be_a(described_class), url])
       end
+    ensure
+      described_class.reset!
     end
   end
 

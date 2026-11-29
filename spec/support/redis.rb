@@ -7,7 +7,8 @@ module RedisHelpers
   # unrelated project's shell config happens to be loaded is exactly the kind
   # of thing that should never decide what a flush touches. Database 15 by
   # convention, so this is never whatever database a developer's own Redis
-  # work, or this suite's own default-backend probing, lives in.
+  # work lives in. spec_helper points REDIS_URL here for the whole process,
+  # so a search for Redis that names none lands here too.
   TEST_REDIS_URL = "redis://127.0.0.1:6379/15"
 
   # A second database the suite owns, for specs that need two separate Redis
@@ -30,8 +31,10 @@ module RedisHelpers
   # flush after every example is simpler than tracking which trees to sweep.
   #
   # Gated on AGENT_LOCK_BACKEND, and only ever against TEST_REDIS_URL, so a
-  # file-backend run never opens a Redis connection at all, and a redis-backend
-  # run can never be pointed at a real database by anything in the shell.
+  # redis-backend run can never be pointed at a real database by anything in
+  # the shell. A file-backend run opens Redis connections as well, in the
+  # specs that are about Redis whichever backend the suite runs on, but each
+  # of those removes what it wrote, so there is nothing here for it to flush.
   #
   # @return [void]
   def flush_test_redis!
