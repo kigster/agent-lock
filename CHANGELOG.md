@@ -15,6 +15,7 @@
 - A numeric owner in an scp-style remote (`git@github.com:123/app.git`) is no longer read as a port and dropped, so SSH and HTTPS clones of that repository share one lock namespace again, and two numeric owners of one repository name no longer share one. Locks taken under the old, wrong name (`github.com/app`) are not seen under the new one (`github.com/123/app`).
 - Files frozen with `--enforce` are thawed in the checkout that froze them when their lock is reaped, released, discarded or resumed from another worktree on the same machine. They used to stay `uchg` with no record left to thaw them from.
 - `just clean` no longer fails with exit 127. The `just publish` fallback no longer passes `--no-document`, which `gem push` rejects. `just release` force-pushes only the tag being released, not every local tag.
+- The spec suite no longer reaches Redis database 0 or an exported `REDIS_URL` / `AGENT_LOCK_REDIS_URL`. Every Redis spec runs in the suite's own databases, 15 and 14.
 
 ### Changed
 
