@@ -88,6 +88,20 @@ RSpec.describe Agent::Lock::CLI::Commands::Show do
     expect(agent_lock("show repo -u #{url}").stdout).to include("No locks for kigster/laser-cutter.")
   end
 
+  # A password holding an unencoded `@` used to keep its tail in the name.
+  it "prints no piece of a password from the checkout's remote" do
+    system("git", "-C", expand_path("."), "remote", "set-url", "origin",
+           "https://me:Zq9@Xv7@github.com/kigster/laser-cutter", out: File::NULL, err: File::NULL)
+    empty = agent_lock("show repo -u #{url}").stdout
+    agent_lock("acquire workflow 'cutting' -u #{url}")
+    output = [empty, agent_lock("show repo -u #{url}").stdout, agent_lock("show repos -u #{url}").stdout].join
+
+    aggregate_failures do
+      expect(empty).to include("No locks for kigster/laser-cutter.")
+      expect(output).not_to match(/zq9|xv7/i)
+    end
+  end
+
   context "when this checkout's locks are in the file store" do
     before do
       set_environment_variable("AGENT_LOCK_BACKEND", "file")

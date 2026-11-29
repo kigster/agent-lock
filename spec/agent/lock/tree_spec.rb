@@ -170,7 +170,11 @@ RSpec.describe Agent::Lock::Tree, type: :checkout do
       "git@github.com:app.git" => "github.com/app",
       "git@github.com:123" => "github.com/123",
       "/srv/git/app.git" => "/srv/git/app",
-      "file:///srv/git/123/app.git" => "/srv/git/123/app"
+      "file:///srv/git/123/app.git" => "/srv/git/123/app",
+      "https://me:p@ss@github.com/o/r" => "github.com/o/r",
+      "https://me:p@ss@github.com/o/r.git" => "github.com/o/r",
+      "ssh://git:a@b@gitlab.com:22/o/r" => "gitlab.com/o/r",
+      "https://github.com/acme/app@v2" => "github.com/acme/app@v2"
     }.each do |url, expected|
       it "reads #{url} as #{expected}" do
         expect(described_class.normalize_remote(url)).to eq(expected)
@@ -234,6 +238,51 @@ RSpec.describe Agent::Lock::Tree, type: :checkout do
 
     it "has nothing to say about a blank remote" do
       expect(described_class.normalize_remote("  ")).to be_nil
+    end
+
+    # Only the userinfo up to its first `@` used to be stripped, so a
+    # password holding an unencoded `@` kept the rest of itself in the name:
+    # in the Redis key, in `alock show repo`, and in every lock record.
+    context "with a password in the remote" do
+      # @return [String] the user every remote here signs in as
+      def user = "Ymz4"
+
+      # @return [Array<String>] passwords, with and without an unencoded `@`
+      def secrets = %w[Zq9Xv7 Zq9@Xv7 Kw3@Jt8@Rm5 @Zq9Xv7 Zq9Xv7@]
+
+      let(:remotes) do
+        forms = ["https://%s@%s/acme/app", "https://%s@%s:8443/acme/app.git",
+                 "ssh://%s@%s/acme/app", "ssh://%s@%s:22/acme/app.git/", "http://%s@%s/acme/app"]
+        forms.product(secrets, %w[github.com gitlab.example.com]).map do |form, secret, host|
+          format(form, "#{user}:#{secret}", host)
+        end
+      end
+
+      # Every run of the user and the passwords that no `@` interrupts.
+      let(:pieces) { [user, *secrets.flat_map { |secret| secret.split("@") }].reject(&:empty?).uniq }
+
+      # Ignores case, since the name is lower-cased: `xv7@github.com` still
+      # gives away a password ending in `Xv7`.
+      #
+      # @param text [String, nil]
+      # @return [Array<String>] the pieces of the user and the password that
+      #   text gives away
+      def leaked(text) = pieces.select { |part| text.to_s.downcase.include?(part.downcase) }
+
+      it "never lets any piece of the user or the password into the name" do
+        expect(remotes.to_h { |url| [url, leaked(described_class.normalize_remote(url))] })
+          .to eq(remotes.to_h { |url| [url, []] })
+      end
+
+      it "never lets any piece of it into the Redis slug" do
+        slugs = remotes.to_h do |url|
+          system("git", "-C", checkout, "remote", "set-url", "origin", url, out: File::NULL, err: File::NULL) ||
+            system("git", "-C", checkout, "remote", "add", "origin", url, out: File::NULL, err: File::NULL)
+          [url, leaked(described_class.for(checkout).redis_slug)]
+        end
+
+        expect(slugs).to eq(remotes.to_h { |url| [url, []] })
+      end
     end
   end
 
