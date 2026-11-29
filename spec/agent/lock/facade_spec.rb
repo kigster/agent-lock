@@ -277,6 +277,12 @@ RSpec.describe Agent::Lock::Facade, type: :checkout do
       expect(facade.check("workflow/lib/cli.rb", dir: checkout).status).to eq(:mine)
     end
 
+    it "returns free when this identity holds only a narrower scope" do
+      facade.acquire("workflow/lib/cli.rb", dir: checkout)
+
+      expect(facade.check("workflow/**", dir: checkout).status).to eq(:free)
+    end
+
     it "raises when another agent holds it" do
       facade.acquire("workflow/**", dir: checkout)
 

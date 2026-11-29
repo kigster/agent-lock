@@ -256,6 +256,47 @@ RSpec.describe Agent::Lock::Manager, type: :checkout do
 
       expect(luke.check("workflow/lib/cli.rb").code).to eq(1)
     end
+
+    it "is mine for a narrower scope inside a lock it already holds" do
+      luke.acquire("workflow/**")
+
+      result = luke.check("workflow/lib/cli.rb")
+
+      aggregate_failures do
+        expect(result.status).to eq(:mine)
+        expect(result.record.scope).to eq("workflow/**")
+      end
+    end
+
+    # Holding one file and asking about the whole tree used to answer :mine,
+    # while `acquire` on that same scope wrote a new lock: the asker believed
+    # it held files anybody could still claim.
+    it "is free, not mine, when all it holds is a narrower scope" do
+      luke.acquire("workflow/lib/cli.rb")
+
+      aggregate_failures do
+        expect(luke.check("workflow/**").status).to eq(:free)
+        expect(luke.acquire("workflow/**").status).to eq(:acquired)
+      end
+    end
+
+    it "is free when its own lock only partly overlaps the scope" do
+      luke.acquire("workflow/lib/**")
+
+      expect(luke.check("workflow/**/*.rb").status).to eq(:free)
+    end
+
+    it "is still held when another session overlaps a scope wider than its own lock" do
+      luke.acquire("workflow/lib/cli.rb")
+      rey.acquire("workflow/docs/readme.md")
+
+      result = luke.check("workflow/**")
+
+      aggregate_failures do
+        expect(result.status).to eq(:held)
+        expect(result.records.map(&:agent_id)).to eq(["rey-frontend"])
+      end
+    end
   end
 
   describe "#mine and #release_all" do

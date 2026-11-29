@@ -218,6 +218,28 @@ RSpec.describe Agent::Lock::CLI do
         expect(command.output).to include("YOURS workflow/**")
       end
     end
+
+    # `acquire` on that scope would write a new lock, so YOURS was a claim
+    # over files the holder had never taken.
+    it "says free, not yours, for a scope wider than the lock the asker holds" do
+      agent_lock("acquire workflow/lib/cli.rb 'one file'")
+
+      command = agent_lock("check 'workflow/**'")
+
+      aggregate_failures do
+        expect(command).to have_exit_status(0)
+        expect(command.output).to include("FREE workflow/**")
+        expect(command.output).not_to include("YOURS")
+      end
+    end
+
+    it "prints an empty JSON array for a scope wider than the lock the asker holds" do
+      agent_lock("acquire workflow/lib/cli.rb 'one file'")
+
+      command = agent_lock("check 'workflow/**' --json")
+
+      expect(JSON.parse(command.output)).to eq([])
+    end
   end
 
   describe "list, mine and release-all" do
