@@ -26,6 +26,12 @@ This locking tool is meant for coding agents that share a project, whether they 
 > [!NOTE]
 > [OpenLanes](https://github.com/kigster/openlanes) uses `agent-lock` to keep the agents it runs from overwriting each other: its dispatcher locks through the Ruby API, and the agents it launches lock with `alock`. The gem has no dependency on it. Any harness, or a person with three terminals open, can use `alock` on its own.
 
+## See it run
+
+![Two agents and a sub-agent sharing one checkout through alock](demo/alock.gif)
+
+Every command in that recording is real: `demo/play.sh` types it and runs this checkout's `alock` in a throwaway repository, with the subtitles and pauses written into the script. `just demo` records it again through [VHS](https://github.com/charmbracelet/vhs) from `demo/alock.tape`, and `just demo-play` plays it in your own terminal.
+
 ## What it is
 
 `agent-lock` is a gem with one executable, `alock` (also installed as `agent-lock`). An agent runs `alock acquire <scope>` before it writes, and learns in one reply whether anybody else is working there: who, since when, and doing what. It works for separate sessions in one checkout, for the sub-agents of a single session, the harder case, and for agents on different machines working on one branch of one repository.
