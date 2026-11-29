@@ -43,11 +43,40 @@ module Agent
           # @param rows [Array<Array<#to_s>>]
           # @param header [Array<String>]
           # @param empty [String] printed instead of a header when there are no rows
+          # @param slug [String, nil] the repository asked for, nil for every repository
           # @return [void]
-          def table(rows, header:, empty:)
-            return say(empty) if rows.empty?
+          def table(rows, header:, empty:, slug: nil)
+            return say(empty_notice(empty, slug)) if rows.empty?
 
             ui.table(rows, header: header)
+          end
+
+          # `list` prints a namespace for a file-store lock too, and that reads
+          # as a Redis key. When Redis has nothing, say where this checkout's
+          # locks actually are.
+          #
+          # @param sentence [String]
+          # @param slug [String, nil]
+          # @return [String]
+          def empty_notice(sentence, slug)
+            hint = file_store_hint(slug)
+            hint ? "#{sentence} #{hint}" : sentence
+          end
+
+          # Nil whenever the marker cannot be read: a hint must not turn an
+          # empty answer into an error.
+          #
+          # @param slug [String, nil]
+          # @return [String, nil] nil unless this checkout is the one asked
+          #   about and its locks are in the file store
+          def file_store_hint(slug)
+            tree = Tree.for
+            return unless Store.recorded(tree) == "file"
+            return if slug && tree.origin_slug != Store::RedisIndex.normalize_slug(slug)
+
+            "This checkout's locks are in the file store. `#{program} list` prints them."
+          rescue Error
+            nil
           end
 
           # @param text [#to_s]
@@ -129,7 +158,7 @@ module Agent
             repo = Store::RedisIndex.slug_for if repo.to_s.strip.empty?
             locks = index(options).locks(repo)
             rows = locks.map { |lock| row(lock.record) }
-            table(rows, header: %w[Scope Holder Held Alive Release], empty: "No locks for #{repo}.")
+            table(rows, header: %w[Scope Holder Held Alive Release], empty: "No locks for #{repo}.", slug: repo)
           end
 
           private
