@@ -664,7 +664,7 @@ alock switch-backend redis -u redis://locks.internal  # this Redis, which must a
 alock switch-backend filesystem --discard-locks       # delete the old store's locks, thawing what they froze, then switch
 ```
 
-- A lock left in the old store would block nobody and still tell its holder it held something, so `switch-backend` refuses while any is there and lists them. Release them, `break` them, or pass `--discard-locks`. Interrupted locks count, since their notes would be lost with them.
+- A lock left in the old store would block nobody and still tell its holder it held something, so `switch-backend` refuses while any is there and lists them. Release them, `break` them, or pass `--discard-locks`. Interrupted locks count, since their notes would be lost with them. When the old store is a Redis that no longer answers, `--discard-locks` switches anyway and says on STDERR which Redis was not read: its locks are not deleted, and files they froze stay frozen.
 - The marker sits in the git common dir, so the switch applies to every worktree of the checkout. From the file store, every lock in it counts. From Redis, only the locks taken on this host in one of those worktrees: other clones and other machines keep their own markers.
 - The new store is connected to first. A Redis that does not answer exits 2 with nothing deleted and the marker unchanged.
 - A command that was waiting on the old store while the switch ran exits 2 and asks to be run again, so it never claims in a store nobody reads.
