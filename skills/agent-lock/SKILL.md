@@ -6,7 +6,7 @@ metadata:
   version: "4.0.0"
   author: Konstantin Gredeskoul
 allowed-tools: "Bash(alock *) Bash(git:*) Bash(gh:*) Read Write"
-compatibility: Requires Ruby 3.2 and later
+compatibility: Requires Ruby 4.0 and later
 ---
 
 # Declaring advisory locks on files or folders
