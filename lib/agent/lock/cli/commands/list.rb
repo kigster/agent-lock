@@ -25,6 +25,7 @@ module Agent
             result = manager.list
             records = result.records.select { |record| this_repo?(record, manager.tree) }
 
+            name_store(manager.store)
             if options[:json]
               report_records(records, json: true, stale_minutes: manager.stale_minutes)
             else
@@ -35,6 +36,17 @@ module Agent
           end
 
           private
+
+          # An empty listing reads the same for "nothing is held" and for "this
+          # is not the store the others write to", and a REDIS_URL that does not
+          # answer falls back to another Redis without a word. On STDERR, and
+          # with `--json` too, so what goes down a pipe is the listing alone and
+          # the JSON stays the array it was. The Redis URL is masked by
+          # {Store::RedisStore#describe}.
+          #
+          # @param store [Store::FileSystemStore, Store::RedisStore]
+          # @return [void]
+          def name_store(store) = warn_("store: #{store.describe}")
 
           # A record with no repository recorded was written before that
           # field existed, into this checkout's own store.
