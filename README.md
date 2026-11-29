@@ -681,7 +681,7 @@ A lock is about a repository and the files in it, not about where a checkout sit
 | One checkout that switched branch after claiming | Yes: the files on disk did not change hands                |
 | A detached HEAD                                  | Only within that checkout, since it has no branch to share |
 
-The repository is named by its `origin` URL, normalized so that `git@github.com:a/b.git` and `https://github.com/a/b` agree. A repository with no `origin` is named by its root commit, and a directory outside git by its path.
+The repository is named by its `origin` URL, normalized so that `git@github.com:a/b.git` and `https://github.com/a/b` agree. In the scp form (`git@host:path`) everything after the colon is the path, so an all-digit owner such as `git@github.com:123/app.git` is kept; only a URL that opens with a scheme (`ssh://`, `https://`) can carry a port. A repository with no `origin` is named by its root commit, and a directory outside git by its path.
 
 #### Why this makes it a distributed lock
 
