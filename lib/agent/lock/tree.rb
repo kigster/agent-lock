@@ -145,11 +145,13 @@ module Agent
       end
 
       # Where the file store keeps this tree's locks: `$AGENT_LOCK_DIR` when
-      # set, else `agent-locks` inside the git common dir (shared by every
-      # worktree), else `~/.agent-locks/<digest of the root>` outside git.
+      # set to anything but blank, else `agent-locks` inside the git common dir
+      # (shared by every worktree), else `~/.agent-locks/<digest of the root>`
+      # outside git.
       # @return [String] where locks for this tree are written
       def store_dir
-        return File.expand_path(ENV["AGENT_LOCK_DIR"]) if ENV["AGENT_LOCK_DIR"]
+        configured = configured_store_dir
+        return configured if configured
         return File.join(common_dir, "agent-locks") if common_dir
 
         File.join(Dir.home, ".agent-locks", ::Digest::SHA256.hexdigest(root)[0, 12])
@@ -179,6 +181,24 @@ module Agent
       end
 
       private
+
+      # `$AGENT_LOCK_DIR`, as one directory for the whole tree.
+      #
+      # It used to be expanded from the working directory. A relative value
+      # (`AGENT_LOCK_DIR=locks`) was then one store in `repo/` and another in
+      # `repo/sub/`: two agents took the same scope and neither saw the other.
+      # An empty value (`export AGENT_LOCK_DIR=`) was the working directory
+      # itself, so the marker, the mutex and every lock file landed among the
+      # tree's own files. A relative value is now read from the root, which is
+      # the same wherever a command runs and whatever `--dir` names, and a
+      # blank one is no value at all. `~` and an absolute path are not
+      # relative, and mean what they always did.
+      #
+      # @return [String, nil] absolute, or nil when the variable is unset or blank
+      def configured_store_dir
+        value = ENV.fetch("AGENT_LOCK_DIR", "")
+        File.expand_path(value, root) unless value.strip.empty?
+      end
 
       # The prefix test that `delete_prefix` alone got wrong: `/repo-other`
       # starts with `/repo`, so the root is matched only whole or up to a slash.

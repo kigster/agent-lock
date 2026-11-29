@@ -10,6 +10,80 @@ RSpec.describe Agent::Lock::Tree, type: :checkout do
 
   its(:root) { is_expected.to eq(checkout) }
 
+  # One checkout, one store. `File.expand_path` reads a relative name from the
+  # working directory, so the variable used to name a different store wherever
+  # a command happened to run, and an empty one named the working directory.
+  describe "#store_dir" do
+    let(:default_store) { File.join(checkout, ".git", "agent-locks") }
+
+    it "hides inside .git when AGENT_LOCK_DIR is not set" do
+      with_env("AGENT_LOCK_DIR" => nil) { expect(standing.store_dir).to eq(default_store) }
+    end
+
+    # `export AGENT_LOCK_DIR=`, or a wrapper interpolating a variable it never set.
+    ["", " ", "\t \n"].each do |blank|
+      it "reads #{blank.inspect} as not set, rather than as the directory the command runs in" do
+        with_env("AGENT_LOCK_DIR" => blank) do
+          Dir.chdir(File.join(checkout, "workflow")) { expect(standing.store_dir).to eq(default_store) }
+        end
+      end
+    end
+
+    it "leaves an absolute value as it is" do
+      with_env("AGENT_LOCK_DIR" => "/var/tmp/agent-a-locks") do
+        expect(standing.store_dir).to eq("/var/tmp/agent-a-locks")
+      end
+    end
+
+    it "expands ~ to the home directory, not to a folder of that name in the tree" do
+      with_env("AGENT_LOCK_DIR" => "~/agent-a-locks") do
+        expect(standing.store_dir).to eq(File.join(Dir.home, "agent-a-locks"))
+      end
+    end
+
+    context "with a relative value" do
+      around { |example| with_env("AGENT_LOCK_DIR" => "tmp/locks", &example) }
+
+      it "resolves it against the root of the tree" do
+        expect(standing.store_dir).to eq(File.join(checkout, "tmp", "locks"))
+      end
+
+      it "names the same store from a subdirectory of the tree" do
+        expect(described_class.for(File.join(checkout, "workflow", "lib")).store_dir)
+          .to eq(File.join(checkout, "tmp", "locks"))
+      end
+
+      # `--dir` hands the tree a directory the process is not standing in.
+      it "names the same store whatever directory the process itself runs in" do
+        Dir.chdir(Dir.tmpdir) { expect(standing.store_dir).to eq(File.join(checkout, "tmp", "locks")) }
+      end
+    end
+
+    context "outside a git repository" do
+      around do |example|
+        Dir.mktmpdir("agent-lock-plain") do |plain|
+          @plain = File.realpath(plain)
+          example.run
+        end
+      end
+
+      let(:dir) { @plain }
+      let(:home_store) { File.join(Dir.home, ".agent-locks", Digest::SHA256.hexdigest(@plain)[0, 12]) }
+
+      it "falls back to ~/.agent-locks when AGENT_LOCK_DIR is not set" do
+        with_env("AGENT_LOCK_DIR" => nil) { expect(standing.store_dir).to eq(home_store) }
+      end
+
+      it "falls back to ~/.agent-locks for an empty value too" do
+        with_env("AGENT_LOCK_DIR" => "") { expect(standing.store_dir).to eq(home_store) }
+      end
+
+      it "resolves a relative value against the directory, the only root there is" do
+        with_env("AGENT_LOCK_DIR" => "locks") { expect(standing.store_dir).to eq(File.join(@plain, "locks")) }
+      end
+    end
+  end
+
   describe "#relative" do
     it "takes a path typed from the root as it is" do
       expect(standing.relative("workflow/lib/cli.rb")).to eq("workflow/lib/cli.rb")
