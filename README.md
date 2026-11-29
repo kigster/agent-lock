@@ -529,8 +529,8 @@ A lock is cleared when its holder is provably gone: the process that signed it h
 ```
 $ alock acquire workflow/**
 INTERRUPTED WORK on workflow/**, left by luke-backend
-  alock resume workflow/**   # take it back, notes and all
-  alock break workflow/**    # throw it away and start over
+  alock resume 'workflow/**'   # take it back, notes and all
+  alock break 'workflow/**'    # throw it away and start over
 ```
 
 > [!WARNING]
@@ -622,6 +622,8 @@ Names every command and flag `alock` currently knows, since the script is genera
 ## Backends
 
 Redis stores the same documents as the file store, and buys two things a filesystem cannot: its mutex holds across machines, and a TTL (`AGENT_LOCK_TTL_SECONDS`, off by default) expires an abandoned lock without anybody having to reason about liveness. A tree defaults to Redis when one answers, and falls back to the file store, which needs nothing installed, when none does.
+
+Anything that can write to a shared Redis can write a lock record, so `alock` treats every field it prints as untrusted. Control characters, C1 characters and bidi overrides in a scope, agent ID, intent or note print as visible escapes (`\x1b[2J`, `\u{202e}`) rather than reaching the terminal, and a scope inside a suggested `alock break` or `alock resume` line is shell-quoted, so it pastes as one argument. The Ruby facade's `Refused` messages are escaped the same way, through `Agent::Lock::Text.printable`. The record itself is left as it was written.
 
 The search for a Redis runs in a fixed order: `REDIS_URL` first, when it is set, then `redis://127.0.0.1:6379/0`. A `REDIS_URL` nobody answers on is not the end of it, since the usual reason to set one is a shared instance that is occasionally down, and a local Redis is still a better lock store than the filesystem. Only when neither answers does the tree land on the file store. `alock list` names the store in use on STDERR (`store: redis redis://10.0.0.5:6379/0 (...)`, or the file store's directory), with `--json` too, so it is never a guess which one you are on.
 

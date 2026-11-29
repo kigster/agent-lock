@@ -46,9 +46,9 @@ module Agent
               warn_("REFUSED, #{result.record&.agent_id || "another session"} left interrupted work " \
                     "on #{scope} on this branch; resume or break that first")
             else
-              say("RESUMED #{result.record.scope}  (holder: #{result.record.agent_id})")
+              say("RESUMED #{scope_of(result.record)}  (holder: #{holder_of(result.record)})")
               say("")
-              say(result.record.intent)
+              say(printable(result.record.intent, lines: true))
             end
           end
         end

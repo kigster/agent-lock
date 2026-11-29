@@ -27,8 +27,8 @@ module Agent
             if result.status == :not_found
               say("NOT LOCKED #{scope}")
             else
-              warn_("BREAKING #{result.record.scope}, held by #{result.record.agent_id}")
-              warn_("  intent: #{result.record.intent}") unless result.record.intent.empty?
+              warn_("BREAKING #{scope_of(result.record)}, held by #{holder_of(result.record)}")
+              warn_("  intent: #{printable(result.record.intent, lines: true)}") unless result.record.intent.empty?
               say("Broken. You are responsible for having announced this first.")
             end
 

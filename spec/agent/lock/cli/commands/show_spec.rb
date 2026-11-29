@@ -46,7 +46,7 @@ RSpec.describe Agent::Lock::CLI::Commands::Show do
     end
   end
 
-  it "prints no control character a record carries, so the break line pastes as one command" do
+  it "shows a record's control characters as escapes, so the break line pastes as one command" do
     agent_lock("acquire workflow 'cutting' -u #{url}")
     redis = Redis.new(url: url)
     key = redis.keys("[[]alock-*").grep_v(/-mutex\z/).first
@@ -56,7 +56,7 @@ RSpec.describe Agent::Lock::CLI::Commands::Show do
     command = agent_lock("show repo kigster/laser-cutter -u #{url}")
 
     aggregate_failures do
-      expect(command.stdout).to include("# mainrm\\ -rf\\ \\~")
+      expect(command.stdout).to include("# 'main\\x0arm -rf ~'")
       expect(command.stdout).not_to include("\e[31m")
       expect(command.stdout.lines.grep(/rm/).size).to eq(1)
     end

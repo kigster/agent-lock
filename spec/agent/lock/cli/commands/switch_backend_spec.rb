@@ -134,7 +134,7 @@ RSpec.describe Agent::Lock::CLI::Commands::SwitchBackend do
       end
     end
 
-    it "prints no control character a record carries" do
+    it "shows a record's control characters as escapes" do
       skip "no Redis on #{url}" unless redis_up
       file = Dir.glob(expand_path(".git/agent-locks/*.lock.md")).first
       File.write(file, Agent::Lock::Record.parse(File.read(file)).with(agent_id: "luke\e[2J").to_markdown)
@@ -143,8 +143,8 @@ RSpec.describe Agent::Lock::CLI::Commands::SwitchBackend do
       discarded = agent_lock("switch-backend redis -u #{url} --discard-locks")
 
       aggregate_failures do
-        expect(refused.stderr).to include("luke[2J")
-        expect(discarded.stderr).to include("held by luke[2J")
+        expect(refused.stderr).to include('luke\x1b[2J')
+        expect(discarded.stderr).to include('held by luke\x1b[2J')
         expect(refused.stderr + discarded.stderr).not_to include("\e")
       end
     end
@@ -228,7 +228,7 @@ RSpec.describe Agent::Lock::CLI::Commands::SwitchBackend do
 
       aggregate_failures do
         expect([command.exit_status, command.stdout.strip, bound_to]).to eq([0, "SWITCHED to file", "file"])
-        expect(command.stderr).to include('the marker named "bogus[2J", which is not a backend')
+        expect(command.stderr).to include('the marker named "bogus\x1b[2J", which is not a backend')
         expect(command.stderr).not_to include("\e")
       end
     end
