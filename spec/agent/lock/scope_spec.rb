@@ -126,26 +126,16 @@ RSpec.describe Agent::Lock::Scope, type: :checkout do
   end
 
   describe "a path that becomes a directory, or stops being one" do
-    it "is the same scope with and without its double star" do
-      plain, deep = %w[lib lib/**].map { |text| described_class.new(text) }
-
-      aggregate_failures do
-        expect(plain.same_as?(deep)).to be(true)
-        expect(deep.same_as?(plain)).to be(true)
-      end
+    it "has a twin, which is how it would have been stored then" do
+      expect(%w[lib lib/** lib/a.rb].map { |text| described_class.new(text).twin.to_s })
+        .to eq(%w[lib/** lib lib/a.rb/**])
     end
 
-    it "is not the same scope as a partial glob, the whole tree, or a path below it" do
-      others = %w[lib/* lib/*/** ** lib/a.rb].map { |text| described_class.new(text) }
-
-      expect(others.map { |other| described_class.new("lib").same_as?(other) }).to all(be(false))
+    it "has none when it is the whole tree or a partial glob" do
+      expect(%w[** lib/* lib/*/** *.rb].map { |text| described_class.new(text).twin }).to all(be_nil)
     end
 
-    it "keeps a glob apart from the same glob with a double star under it" do
-      expect(described_class.new("lib/*").same_as?(described_class.new("lib/*/**"))).to be(false)
-    end
-
-    it "covers what is under it with or without its double star, and nothing beside it" do
+    it "covers what is under it in either form, and nothing beside it" do
       inside, beside = %w[lib/a.rb library/a.rb].map { |text| described_class.new(text) }
 
       aggregate_failures do

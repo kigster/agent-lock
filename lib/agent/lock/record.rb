@@ -201,8 +201,8 @@ module Agent
       def resumed(tree:, scope:, identity:)
         evidence = identity.evidence
         with(
-          id: self.class.id_for(tree, scope), tree: tree.root, repo: tree.repo, branch: tree.branch,
-          worktree: tree.worktree?, status: ACTIVE, updated_at: Time.now.utc.iso8601,
+          id: self.class.id_for(tree, scope), scope: scope.to_s, tree: tree.root, repo: tree.repo,
+          branch: tree.branch, worktree: tree.worktree?, status: ACTIVE, updated_at: Time.now.utc.iso8601,
           agent_id: identity.id, parent_agent_id: identity.parent_id,
           pid: evidence[:pid], started: nil, started_at: evidence[:started_at], host: evidence[:host]
         )

@@ -167,22 +167,32 @@ module Agent
       # looser question than #==, which is asked of the text: a lock is
       # stored, and filed, under the spelling its holder used.
       #
-      # `lib` and `lib/**` are one claim too. {.parse} writes the second only
-      # when `lib` is a directory at that moment, so a path claimed before it
-      # was created was filed under the first, and `release` and `break`,
-      # looking for the second, said it was not locked.
-      #
       # @example
       #   Scope.new("README.md").same_as?(Scope.new("readme.md"))   # => true
-      #   Scope.new("lib").same_as?(Scope.new("lib/**"))            # => true
       #   Scope.new("README.md") == Scope.new("readme.md")          # => false
       #
       # @param other [Scope]
       # @return [Boolean]
-      def same_as?(other) = folded_claim == other.folded_claim
+      def same_as?(other) = folded_pattern == other.folded_pattern
 
       # @return [Boolean] the whole tree, or everything under one directory
       def recursive? = [ALL, "#{fixed_part}/#{ALL}"].include?(pattern)
+
+      # The same path as {.parse} would have written it had it been a directory
+      # when this was not, or the reverse. A path claimed before it was created
+      # is stored as `lib`, and asked for as `lib/**` ever after.
+      #
+      # @example
+      #   Scope.new("lib").twin.to_s      # => "lib/**"
+      #   Scope.new("lib/**").twin.to_s   # => "lib"
+      #
+      # @return [Scope, nil] nil for the whole tree and for any other glob
+      def twin
+        return if fixed_part.empty?
+        return Scope.new("#{pattern}/#{ALL}") if pattern == fixed_part
+
+        Scope.new(fixed_part) if recursive?
+      end
 
       # @return [String] safe to use in a filename
       def slug
@@ -204,11 +214,8 @@ module Agent
       # `:fold` rather than a plain downcase, since it is what comparing
       # without case means past ASCII: it is the folding `casecmp?` does.
       #
-      # @return [String] the claim as it is compared, never as it is stored: the
-      #   pattern, without the `/**` that says its path is a directory
-      def folded_claim
-        @folded_claim ||= (recursive? && pattern != ALL ? fixed_part : pattern).downcase(:fold)
-      end
+      # @return [String] the pattern as it is compared, never as it is stored
+      def folded_pattern = @folded_pattern ||= pattern.downcase(:fold)
 
       # @return [String] {#fixed_part} as it is compared
       def folded_fixed_part = @folded_fixed_part ||= fixed_part.downcase(:fold)

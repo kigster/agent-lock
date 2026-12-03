@@ -4,9 +4,7 @@
 
 ### Fixed
 
-- **`release`, `break`, `note` and `resume` find a lock whose path became a directory, or stopped being one, after it was claimed** ([#79]). They answered that there was no such lock while `check` reported the path held. `acquire` on such a path now answers as it does for any other: `ALREADY YOURS`, `INTERRUPTED WORK`, or a refusal when it is your parent's whole claim. It used to write a second lock.
-- **`acquire` reports interrupted work, and refuses a child its parent's whole claim, when the path is typed in another case** ([#79]).
-- **`break` takes the lock that stands in your way, not interrupted work on the same path** ([#79]), whose notes it would delete.
+- **`release`, `break`, `note` and `resume` find a lock whose path became a directory, or stopped being one, after it was claimed** ([#79]). They answered that there was no such lock while `check` reported the path held. Claiming such a path again answers `ALREADY YOURS`, or `INTERRUPTED WORK`, instead of writing a second lock.
 
 ## [4.0.0] - 2026-11-29
 

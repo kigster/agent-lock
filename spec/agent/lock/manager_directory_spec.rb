@@ -72,12 +72,6 @@ RSpec.describe Agent::Lock::Manager, type: :checkout do
       end
     end
 
-    it "is not a child's to claim whole, when the holder is its parent" do
-      child = manager_for("luke-child", parent: "luke-backend")
-
-      expect(child.acquire("future").status).to eq(:parent_scope)
-    end
-
     # 4.0.0 let a child take its parent's claim under the other spelling.
     it "is still a child's own when 4.0.0 let it claim the path under its parent's lock" do
       child = manager_for("luke-child", parent: "luke-backend")

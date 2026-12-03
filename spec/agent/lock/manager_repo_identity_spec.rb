@@ -195,6 +195,27 @@ RSpec.describe Agent::Lock::Manager, type: :checkout do
     end
   end
 
+  describe "back on the branch of interrupted work, after claiming its scope on another" do
+    subject(:holder) { manager_in(one, "on-feature") }
+
+    before do
+      first = manager_in(one, "on-main")
+      first.acquire("lib/**")
+      orphan_in(first, "lib/**")
+      git(one, "checkout", "-q", "-b", "feature")
+      holder.acquire("lib/**")
+      git(one, "checkout", "-q", "main")
+    end
+
+    it "resumes the interrupted work" do
+      expect(manager_in(one, "on-feature").resume("lib/**").status).to eq(:resumed)
+    end
+
+    it "breaks the interrupted work, as `list` advises, and not the live lock" do
+      expect(manager_in(one, "newcomer").break_lock("lib/**").record.agent_id).to eq("on-main")
+    end
+  end
+
   describe "resuming after a branch switch" do
     before do
       first = manager_in(one, "agent-one")
@@ -253,7 +274,7 @@ RSpec.describe Agent::Lock::Manager, type: :checkout do
 
       aggregate_failures do
         expect(newcomer.acquire("alpha").status).to eq(:acquired)
-        expect(newcomer.resume("alpha").status).to eq(:held)
+        expect(newcomer.resume("alpha").status).to eq(:interrupted)
         expect(newcomer.release("alpha").status).to eq(:released)
         expect(newcomer.resume("alpha").status).to eq(:resumed)
       end

@@ -169,12 +169,6 @@ RSpec.describe Agent::Lock::Manager, type: :checkout do
     end
   end
 
-  it "does not let a child claim its parent's whole claim in another case" do
-    luke.acquire("docs/README.md")
-
-    expect(manager_for("luke-child", parent: "luke-backend").acquire("docs/readme.md").status).to eq(:parent_scope)
-  end
-
   describe "interrupted work asked for in another case" do
     before do
       luke.acquire("docs/README.md", intent: "rewriting the introduction")
@@ -193,10 +187,6 @@ RSpec.describe Agent::Lock::Manager, type: :checkout do
         expect(rey.store.find(Agent::Lock::Scope.new("docs/README.md")).agent_id).to eq("rey-frontend")
         expect(rey.list.records.size).to eq(1)
       end
-    end
-
-    it "is reported to whoever claims it, rather than claimed over" do
-      expect(rey.acquire("docs/readme.md").status).to eq(:interrupted)
     end
 
     it "is a claim again once resumed, in either case" do
