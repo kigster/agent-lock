@@ -129,6 +129,27 @@ RSpec.describe Agent::Lock::Scope, type: :checkout do
   # `readme.md` too. Compared byte for byte, those were two scopes that never
   # met, and two agents each held "the" file. Names are folded for every
   # tree, not only the ones on such a filesystem: see Scope's own comment.
+  describe "a path that becomes a directory, or stops being one" do
+    it "is the same scope with and without its double star" do
+      plain, deep = %w[lib lib/**].map { |text| described_class.new(text) }
+
+      aggregate_failures do
+        expect(plain.same_as?(deep)).to be(true)
+        expect(deep.same_as?(plain)).to be(true)
+      end
+    end
+
+    it "is not the same scope as a partial glob, the whole tree, or a path below it" do
+      others = %w[lib/* lib/*/** ** lib/a.rb].map { |text| described_class.new(text) }
+
+      expect(others.map { |other| described_class.new("lib").same_as?(other) }).to all(be(false))
+    end
+
+    it "keeps a glob apart from the same glob with a double star under it" do
+      expect(described_class.new("lib/*").same_as?(described_class.new("lib/*/**"))).to be(false)
+    end
+  end
+
   describe "case" do
     it "sees one file in two names that differ only in case" do
       expect(parse["README.md"]).to be_conflicts_with(parse["readme.md"])

@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- **`release`, `break`, `note` and `resume` find a lock whose path became a directory, or stopped being one, after it was claimed** ([#79]). They answered `NOT LOCKED` while `check` reported the path held. Claiming such a path again answers `ALREADY YOURS` instead of writing a second lock.
+
 ## [4.0.0] - 2026-11-29
 
 This release adds a Ruby API that runs every command in-process, lets the caller name the store its locks live in (`-s`, `-u`, `AGENT_LOCK_REDIS_URL`, `alock switch-backend`), and names Redis keys after the repository, so `alock show` can list them. Redis locks taken by 3.1.0 do not carry over: read "Upgrading from 3.1.0" first.
@@ -209,6 +213,7 @@ First release.
 [#68]: https://github.com/kigster/agent-lock/issues/68
 [#70]: https://github.com/kigster/agent-lock/issues/70
 [#76]: https://github.com/kigster/agent-lock/issues/76
+[#79]: https://github.com/kigster/agent-lock/issues/79
 [2.1.0]: https://github.com/kigster/agent-lock/compare/v2.0.1...v2.1.0
 [3.0.0]: https://github.com/kigster/agent-lock/compare/v2.1.0...v3.0.0
 [3.1.0]: https://github.com/kigster/agent-lock/compare/v3.0.0...v3.1.0

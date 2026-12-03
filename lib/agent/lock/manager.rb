@@ -404,7 +404,9 @@ module Agent
       # The scan also takes a lock on this scope spelled in another case,
       # which the id, made from the spelling, cannot find. `acquire` and
       # `check` answer for `readme.md` with the lock on `README.md`, so
-      # `release` and `note` have to reach that lock by the same name.
+      # `release` and `note` have to reach that lock by the same name. So it
+      # is for a path that became a directory, or stopped being one, after it
+      # was claimed: see {Scope#same_as?}.
       #
       # @param scope [Scope]
       # @param prefer [Proc, nil] the record wanted when there is a choice
@@ -416,7 +418,7 @@ module Agent
 
       # @param scope [Scope]
       # @param record [Record]
-      # @return [Boolean] whether the lock is on this scope, in any case, and
+      # @return [Boolean] whether the lock is on this scope, however spelled, and
       #   about this tree: its branch from anywhere, or this very checkout
       def spelling_of?(scope, record) = record.about?(tree) && record.scope_object.same_as?(scope)
 
