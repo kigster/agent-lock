@@ -17,7 +17,7 @@ sequenceDiagram
   Note over O,S: each claim's conflict check and write run inside one store-wide mutex
   O->>S: acquire src/**
   S-->>O: ACQUIRED
-  par fan out
+  par fan out, billing-a claims first
     A->>S: AGENT_ID=billing-a acquire src/billing/**
     S-->>A: ACQUIRED, parent inferred as the orchestrator
   and
@@ -28,5 +28,5 @@ sequenceDiagram
   S-->>B: ACQUIRED
   A->>S: AGENT_ID=billing-a release-all
   Note over O,S: the orchestrator's src/** survives its children's release-all
-  Note over O,S: on Redis the key hashes repository@branch, so clones and machines on one branch share these locks
+  Note over O,S: clones and machines that use one Redis share these locks, per repository and branch
 ```
