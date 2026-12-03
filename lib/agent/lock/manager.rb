@@ -3,6 +3,7 @@
 require_relative "freeze"
 require_relative "identity"
 require_relative "manager/enforcement"
+require_relative "manager/lookup"
 require_relative "manager/switch"
 require_relative "manager/thaw"
 require_relative "record"
@@ -97,7 +98,7 @@ module Agent
       def release(path)
         scope = Scope.parse(path, tree: tree)
         exclusively do
-          record = locate(scope, prefer: ->(found) { found.held_by?(identity) })
+          record = lookup.locate(scope, prefer: ->(found) { found.held_by?(identity) })
           next result(:not_found, []) if record.nil?
           next result(:refused, [record]) unless record.held_by?(identity)
 
@@ -150,7 +151,7 @@ module Agent
       def break_lock(path)
         scope = Scope.parse(path, tree: tree)
         exclusively do
-          record = locate(scope)
+          record = lookup.locate(scope)
           next result(:not_found, []) if record.nil?
 
           drop(record)
@@ -185,7 +186,7 @@ module Agent
       def note(path, text)
         scope = Scope.parse(path, tree: tree)
         exclusively do
-          record = locate(scope, prefer: ->(found) { found.held_by?(identity) })
+          record = lookup.locate(scope, prefer: ->(found) { found.held_by?(identity) })
           next result(:not_found, []) if record.nil?
           next result(:refused, [record]) unless record.held_by?(identity)
 
@@ -213,18 +214,13 @@ module Agent
         scope = Scope.parse(path, tree: tree)
         exclusively do
           sweep
-          record = locate(scope, prefer: :orphaned?.to_proc)
+          record = lookup.locate(scope, prefer: :orphaned?.to_proc)
           next result(:not_found, []) if record.nil? || record.active?
 
           blocking = conflicts(scope).select { |other| other.blocks?(identity) }
           next result(:held, blocking) if blocking.any?
 
-          # Under the orphan's own spelling, which may differ in case from the
-          # one typed here: the id is made from the scope the record states.
-          # One found under the scope's twin takes the spelling its path has
-          # now, so it cannot stand beside a live lock on the same path.
-          stated = record.scope_object
-          rebind(record, stated.same_as?(scope) ? stated : scope)
+          rebind(record, lookup.spelling(record, scope))
         end
       end
 
@@ -305,8 +301,8 @@ module Agent
         # tree and scope, so the parent's record is the one this child would
         # have to write, and `create` would refuse it as though a stranger
         # held the scope.
-        umbrella = exactly(scope, inherited)
-        return result(:parent_scope, [umbrella]) if umbrella
+        umbrella = lookup.among(family, scope)
+        return result(:parent_scope, [umbrella]) if umbrella && inherited.include?(umbrella)
         return result(:held, blocking) if blocking.any?
 
         # Only this session's own lock covers it, and only one that contains
@@ -326,11 +322,6 @@ module Agent
       # @return [Array<Record>] the ones that contain the whole of `scope`
       def covering(scope, records) = records.select { |record| record.scope_object.covers?(scope) }
 
-      # @param scope [Scope]
-      # @param records [Array<Record>]
-      # @return [Record, nil] the one stored under this scope's own id
-      def exactly(scope, records) = records.find { |record| record.id == Record.id_for(tree, scope) }
-
       # An orphan sitting on this exact scope is somebody's interrupted work.
       # Overwriting it would take the only record of it, so say so and let the
       # caller choose `resume` or `break`.
@@ -338,7 +329,7 @@ module Agent
       # @param scope [Scope]
       # @return [Result, nil]
       def interrupted(scope)
-        record = [scope, scope.twin].compact.filter_map { |each| store.find(each) }.find(&:orphaned?)
+        record = lookup.by_id(scope).find(&:orphaned?)
         result(:interrupted, [record]) if record
       end
 
@@ -393,43 +384,8 @@ module Agent
         store.delete(record)
       end
 
-      # The lock this tree holds on a scope. Looked up by id first, which is
-      # the whole point of the id, and then by scope among this checkout's own,
-      # because the id carries the branch: a session that switched branches
-      # after claiming would otherwise be told its own lock was not there, and
-      # could neither release nor resume it.
-      #
-      # Both can exist at once: this checkout's lock from `main`, and another
-      # checkout's lock on the same scope on the branch this one has since
-      # switched to. `prefer` picks which one a command is after, so `release`
-      # finds the lock it owns rather than refusing on somebody else's.
-      #
-      # The scan also takes a lock on this scope spelled in another case,
-      # which the id, made from the spelling, cannot find. `acquire` and
-      # `check` answer for `readme.md` with the lock on `README.md`, so
-      # `release` and `note` have to reach that lock by the same name.
-      #
-      # Last come the locks on the scope's twin, for a path that became a
-      # directory, or stopped being one, after it was claimed. `release` and
-      # `break` said such a lock was not there while `check` reported it held.
-      #
-      # @param scope [Scope]
-      # @param prefer [Proc, nil] the record wanted when there is a choice
-      # @return [Record, nil]
-      def locate(scope, prefer: nil)
-        found = [scope, scope.twin].compact.flat_map { |each| stored_under(each) }
-        (prefer && found.find(&prefer)) || found.first
-      end
-
-      # @param scope [Scope]
-      # @return [Array<Record>] the one filed under its id, then its other spellings
-      def stored_under(scope) = [store.find(scope), *store.all.select { spelling_of?(scope, it) }].compact.uniq(&:id)
-
-      # @param scope [Scope]
-      # @param record [Record]
-      # @return [Boolean] whether the lock is on this scope, in any case, and
-      #   about this tree: its branch from anywhere, or this very checkout
-      def spelling_of?(scope, record) = record.about?(tree) && record.scope_object.same_as?(scope)
+      # @return [Lookup]
+      def lookup = Lookup.new(tree, store)
 
       # An orphan made a live claim again, by this session, on this tree's
       # current branch. When the branch moved, the id moves with it: the new
@@ -449,11 +405,25 @@ module Agent
       def rebind(record, scope)
         adopted = record.resumed(tree: tree, scope: scope, identity: identity).with(frozen_paths: [])
         moved = adopted.id != record.id
-        return result(:interrupted, [store.find(scope)].compact) if moved && !store.create(adopted)
+        if moved && replace(record, adopted, scope).nil?
+          return result(:interrupted, [lookup.besides(record, scope)].compact)
+        end
 
-        moved ? store.delete(record) : store.update(adopted)
+        store.update(adopted) unless moved
         Thaw.call(record)
         result(:resumed, [adopted])
+      end
+
+      # @param record [Record] the orphan
+      # @param adopted [Record] the same work, under the id it has on this branch
+      # @param scope [Scope]
+      # @return [Record, nil] `adopted`, or nil with nothing written when this
+      #   branch already has a lock on the path
+      def replace(record, adopted, scope)
+        return if lookup.besides(record, scope) || !store.create(adopted)
+
+        store.delete(record)
+        adopted
       end
 
       # @param status [Symbol]

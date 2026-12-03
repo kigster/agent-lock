@@ -39,7 +39,8 @@ RSpec.describe Agent::Lock::Manager, type: :checkout do
 
       aggregate_failures do
         expect(rey.resume("future").status).to eq(:resumed)
-        expect(rey.list.records.map(&:agent_id)).to eq(["rey-frontend"])
+        expect(rey.list.records.map { |record| [record.agent_id, record.scope] })
+          .to eq([["rey-frontend", Agent::Lock::Scope.parse("future", tree: tree).to_s]])
       end
     end
 
@@ -72,8 +73,12 @@ RSpec.describe Agent::Lock::Manager, type: :checkout do
       end
     end
 
-    # 4.0.0 let a child take its parent's claim under the other spelling.
-    it "is still a child's own when 4.0.0 let it claim the path under its parent's lock" do
+    it "is not a child's to claim whole, since its parent's release would drop it" do
+      expect(manager_for("luke-child", parent: "luke-backend").acquire("future").status).to eq(:parent_scope)
+    end
+
+    # 4.0.0 granted the claim refused above, so its lock may still be in a store.
+    it "is the child's own when 4.0.0 granted it under its parent's lock" do
       child = manager_for("luke-child", parent: "luke-backend")
       scope = Agent::Lock::Scope.parse("future", tree: tree)
       child.store.create(Agent::Lock::Record.build(scope:, tree:, identity: child.identity, intent: "from 4.0.0"))

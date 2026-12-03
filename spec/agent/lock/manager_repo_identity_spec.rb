@@ -292,6 +292,16 @@ RSpec.describe Agent::Lock::Manager, type: :checkout do
       end
     end
 
+    it "is not resumed by the holder of the path on feature, who would then hold it twice" do
+      newcomer.acquire("alpha")
+      FileUtils.mkdir_p(File.join(one, "alpha"))
+
+      aggregate_failures do
+        expect(newcomer.resume("alpha").status).to eq(:interrupted)
+        expect(newcomer.mine.records.size).to eq(1)
+      end
+    end
+
     it "gives way to work interrupted on feature, which `acquire` names and `resume` takes" do
       interrupt(two, "on-feature")
       FileUtils.mkdir_p(File.join(one, "alpha"))
@@ -300,6 +310,36 @@ RSpec.describe Agent::Lock::Manager, type: :checkout do
         expect(newcomer.acquire("alpha").record.agent_id).to eq("on-feature")
         expect(newcomer.resume("alpha").status).to eq(:resumed)
         expect(holders).to contain_exactly("newcomer", "on-main")
+      end
+    end
+  end
+
+  # The reverse: `alpha/**` on main, and `alpha` on feature, where the directory
+  # was missing when it was claimed.
+  describe "interrupted work on a directory on main, and on the same path on feature" do
+    subject(:newcomer) { manager_in(one, "newcomer") }
+
+    before do
+      FileUtils.mkdir_p(File.join(one, "alpha"))
+      interrupt("on-main")
+      git(one, "checkout", "-q", "-b", "feature")
+      FileUtils.rmdir(File.join(one, "alpha"))
+      interrupt("on-feature")
+      FileUtils.mkdir_p(File.join(one, "alpha"))
+    end
+
+    # @param id [String] the agent that claims `alpha` and dies
+    def interrupt(id)
+      manager = manager_in(one, id)
+      record = manager.acquire("alpha").record
+      manager.store.update(record.with(status: Agent::Lock::Record::ORPHANED))
+    end
+
+    it "breaks the work `acquire` names, and keeps the notes from main" do
+      aggregate_failures do
+        expect(newcomer.acquire("alpha").record.agent_id).to eq("on-feature")
+        expect(newcomer.break_lock("alpha").record.agent_id).to eq("on-feature")
+        expect(newcomer.store.all.map(&:agent_id)).to eq(["on-main"])
       end
     end
   end

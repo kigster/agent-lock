@@ -147,7 +147,7 @@ module Agent
       # Whether holding this scope already means holding `other`, which is a
       # stricter question than whether the two overlap. Only a scope that
       # takes everything under a path can promise that. One with no wildcard
-      # does, since nobody else can claim anything below it; a partial glob
+      # does, since no stranger can claim anything below it; a partial glob
       # such as `lib/*.rb` covers nothing but itself, since working out what
       # else it matches is the guessing #conflicts_with? refuses to do.
       #
