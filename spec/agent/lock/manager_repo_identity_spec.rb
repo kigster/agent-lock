@@ -215,13 +215,6 @@ RSpec.describe Agent::Lock::Manager, type: :checkout do
       end
     end
 
-    it "is reported first to whoever claims the scope in this checkout, and not in another" do
-      aggregate_failures do
-        expect(manager_in(one, "agent-three").acquire("lib/**").status).to eq(:interrupted)
-        expect(manager_in(two, "agent-two").acquire("lib/**").status).to eq(:acquired)
-      end
-    end
-
     it "rebinds the claim to the branch it is resumed on, where other checkouts see it" do
       resumed = manager_in(one, "agent-one").resume("lib/**")
 
@@ -230,6 +223,62 @@ RSpec.describe Agent::Lock::Manager, type: :checkout do
         expect(resumed.record.branch).to eq("feature")
         expect(manager_in(two, "agent-two").acquire("lib/a.rb", intent: "on feature").status).to eq(:held)
         expect(manager_in(one, "agent-one").store.all.size).to eq(1)
+      end
+    end
+  end
+
+  # `alpha` was claimed before it existed, so its locks are stored as `alpha`
+  # and the scope now asked for is `alpha/**`: no lookup by id finds them.
+  describe "interrupted work on main, on a path that became a directory after switching to feature" do
+    subject(:newcomer) { manager_in(one, "newcomer") }
+
+    before do
+      interrupt(one, "on-main")
+      [one, two].each { |dir| git(dir, "checkout", "-q", "-b", "feature") }
+    end
+
+    # @param dir [String]
+    # @param id [String] the agent that claims `alpha` there and dies
+    def interrupt(dir, id)
+      manager = manager_in(dir, id)
+      record = manager.acquire("alpha").record
+      manager.store.update(record.with(status: Agent::Lock::Record::ORPHANED))
+    end
+
+    # @return [Array<String>] whose locks are left in the store
+    def holders = newcomer.store.all.map(&:agent_id)
+
+    it "does not stand in the way on feature, and is not resumed into a second lock" do
+      FileUtils.mkdir_p(File.join(one, "alpha"))
+
+      aggregate_failures do
+        expect(newcomer.acquire("alpha").status).to eq(:acquired)
+        expect(newcomer.resume("alpha").status).to eq(:held)
+        expect(newcomer.release("alpha").status).to eq(:released)
+        expect(newcomer.resume("alpha").status).to eq(:resumed)
+      end
+    end
+
+    it "survives a break of the live lock `check` reports" do
+      manager_in(two, "on-feature").acquire("alpha")
+      FileUtils.mkdir_p(File.join(one, "alpha"))
+
+      aggregate_failures do
+        expect(newcomer.check("alpha").record.agent_id).to eq("on-feature")
+        expect(newcomer.break_lock("alpha").record.agent_id).to eq("on-feature")
+        expect(newcomer.check("alpha").status).to eq(:free)
+        expect(holders).to eq(["on-main"])
+      end
+    end
+
+    it "gives way to work interrupted on feature, which `acquire` names and `resume` takes" do
+      interrupt(two, "on-feature")
+      FileUtils.mkdir_p(File.join(one, "alpha"))
+
+      aggregate_failures do
+        expect(newcomer.acquire("alpha").record.agent_id).to eq("on-feature")
+        expect(newcomer.resume("alpha").status).to eq(:resumed)
+        expect(holders).to contain_exactly("newcomer", "on-main")
       end
     end
   end

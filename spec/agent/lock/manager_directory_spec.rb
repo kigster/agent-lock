@@ -77,6 +77,15 @@ RSpec.describe Agent::Lock::Manager, type: :checkout do
 
       expect(child.acquire("future").status).to eq(:parent_scope)
     end
+
+    # 4.0.0 let a child take its parent's claim under the other spelling.
+    it "is still a child's own when 4.0.0 let it claim the path under its parent's lock" do
+      child = manager_for("luke-child", parent: "luke-backend")
+      scope = Agent::Lock::Scope.parse("future", tree: tree)
+      child.store.create(Agent::Lock::Record.build(scope:, tree:, identity: child.identity, intent: "from 4.0.0"))
+
+      expect(child.acquire("future").status).to eq(:already_mine)
+    end
   end
 
   context "when the path was claimed first and became a directory later" do

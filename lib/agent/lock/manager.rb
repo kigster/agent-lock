@@ -145,12 +145,15 @@ module Agent
         result(:released, exclusively { store.all.select(&mine).each { |record| drop(record) } })
       end
 
+      # What stands in this session's way goes first. Interrupted work on the
+      # same path blocks nobody, and breaking it deletes its notes.
+      #
       # @param path [String]
       # @return [Result]
       def break_lock(path)
         scope = Scope.parse(path, tree: tree)
         exclusively do
-          record = locate(scope)
+          record = locate(scope, prefer: ->(found) { found.active? && found.blocks?(identity) })
           next result(:not_found, []) if record.nil?
 
           drop(record)
@@ -203,9 +206,11 @@ module Agent
       #
       # An orphan blocks nobody, so while it sat there somebody may have
       # claimed an overlapping scope; that claim is checked for exactly as
-      # `acquire` would check it. And the resumed claim covers the branch this
-      # checkout is on now, not the one the orphan was taken on: it is rebound
-      # to the current tree, so that other checkouts of this branch see it.
+      # `acquire` would check it, and so is a live lock on this very scope that
+      # this session or its parent holds, since one path takes one lock. And the
+      # resumed claim covers the branch this checkout is on now, not the one the
+      # orphan was taken on: it is rebound to the current tree, so that other
+      # checkouts of this branch see it.
       #
       # @param path [String]
       # @return [Result] :resumed, :not_found, or :held with what overlaps
@@ -216,7 +221,7 @@ module Agent
           record = locate(scope, prefer: :orphaned?.to_proc)
           next result(:not_found, []) if record.nil? || record.active?
 
-          blocking = conflicts(scope).select { |other| other.blocks?(identity) }
+          blocking = conflicts(scope).select { |other| other.blocks?(identity) || spelling_of?(scope, other) }
           next result(:held, blocking) if blocking.any?
 
           # Under the orphan's own spelling, which may differ in case from the
@@ -303,7 +308,7 @@ module Agent
         # have to write, and `create` would refuse it as though a stranger
         # held the scope. Spelled another way it would be written, as a second
         # lock on the parent's whole claim.
-        umbrella = exactly(scope, inherited)
+        umbrella = exactly(scope, inherited) unless exactly(scope, own)
         return result(:parent_scope, [umbrella]) if umbrella
         return result(:held, blocking) if blocking.any?
 
@@ -331,15 +336,15 @@ module Agent
 
       # An orphan sitting on this exact scope is somebody's interrupted work.
       # Overwriting it would take the only record of it, so say so and let the
-      # caller choose `resume` or `break`. Looked for the way `resume` does: an
-      # orphan only `resume` could find was claimed over, and resuming it then
-      # left one session with two locks on one path.
+      # caller choose `resume` or `break`. Looked for the way `resume` does, so
+      # that both name the same one. Only on this branch: work interrupted on
+      # another has a record of its own, which a claim here does not overwrite.
       #
       # @param scope [Scope]
       # @return [Result, nil]
       def interrupted(scope)
         record = locate(scope, prefer: :orphaned?.to_proc)
-        result(:interrupted, [record]) if record&.orphaned?
+        result(:interrupted, [record]) if record&.orphaned? && on_branch?(record)
       end
 
       # See {Enforcement}.
@@ -411,13 +416,21 @@ module Agent
       # is for a path that became a directory, or stopped being one, after it
       # was claimed: see {Scope#same_as?}.
       #
+      # This branch's locks come before those this checkout left on another, so
+      # that every verb choosing between the two chooses alike.
+      #
       # @param scope [Scope]
       # @param prefer [Proc, nil] the record wanted when there is a choice
       # @return [Record, nil]
       def locate(scope, prefer: nil)
         found = [store.find(scope), *store.all.select { |record| spelling_of?(scope, record) }].compact.uniq(&:id)
+        found = found.partition { |record| on_branch?(record) }.flatten(1)
         (prefer && found.find(&prefer)) || found.first
       end
+
+      # @param record [Record]
+      # @return [Boolean] whether the lock is on this tree's current branch
+      def on_branch?(record) = record.lock_key == tree.lock_key
 
       # @param scope [Scope]
       # @param record [Record]
