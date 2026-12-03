@@ -50,6 +50,33 @@ RSpec.describe Agent::Lock::Manager, type: :checkout do
         expect(luke.mine.records.size).to eq(1)
       end
     end
+
+    it "covers the files inside, so they need no second lock that outlives the first" do
+      aggregate_failures do
+        expect(luke.check("future/a.rb").status).to eq(:mine)
+        expect(luke.acquire("future/a.rb").status).to eq(:already_mine)
+        luke.release("future")
+        expect(rey.acquire("future").status).to eq(:acquired)
+      end
+    end
+
+    it "is interrupted work to whoever claims it after its holder died, not a free path" do
+      luke.note("future", "halfway")
+      luke.store.all.each { |record| luke.store.update(record.with(status: Agent::Lock::Record::ORPHANED)) }
+
+      aggregate_failures do
+        expect(rey.acquire("future").status).to eq(:interrupted)
+        rey.resume("future")
+        rey.release("future")
+        expect(luke.acquire("future").status).to eq(:acquired)
+      end
+    end
+
+    it "is not a child's to claim whole, when the holder is its parent" do
+      child = manager_for("luke-child", parent: "luke-backend")
+
+      expect(child.acquire("future").status).to eq(:parent_scope)
+    end
   end
 
   context "when the path was claimed first and became a directory later" do

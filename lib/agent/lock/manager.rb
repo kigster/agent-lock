@@ -301,7 +301,8 @@ module Agent
         # First, because no amount of waiting fixes it. Records are keyed by
         # tree and scope, so the parent's record is the one this child would
         # have to write, and `create` would refuse it as though a stranger
-        # held the scope.
+        # held the scope. Spelled another way it would be written, as a second
+        # lock on the parent's whole claim.
         umbrella = exactly(scope, inherited)
         return result(:parent_scope, [umbrella]) if umbrella
         return result(:held, blocking) if blocking.any?
@@ -325,17 +326,19 @@ module Agent
 
       # @param scope [Scope]
       # @param records [Array<Record>]
-      # @return [Record, nil] the one stored under this scope's own id
-      def exactly(scope, records) = records.find { |record| record.id == Record.id_for(tree, scope) }
+      # @return [Record, nil] the one on this very scope, however spelled
+      def exactly(scope, records) = records.find { |record| spelling_of?(scope, record) }
 
       # An orphan sitting on this exact scope is somebody's interrupted work.
       # Overwriting it would take the only record of it, so say so and let the
-      # caller choose `resume` or `break`.
+      # caller choose `resume` or `break`. Looked for the way `resume` does: an
+      # orphan only `resume` could find was claimed over, and resuming it then
+      # left one session with two locks on one path.
       #
       # @param scope [Scope]
       # @return [Result, nil]
       def interrupted(scope)
-        record = store.find(scope)
+        record = locate(scope, prefer: :orphaned?.to_proc)
         result(:interrupted, [record]) if record&.orphaned?
       end
 

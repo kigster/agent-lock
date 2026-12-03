@@ -146,7 +146,8 @@ module Agent
 
       # Whether holding this scope already means holding `other`, which is a
       # stricter question than whether the two overlap. Only a scope that
-      # takes everything under a directory can promise that; a partial glob
+      # takes everything under a path can promise that. One with no wildcard
+      # does, since nobody else can claim anything below it; a partial glob
       # such as `lib/*.rb` covers nothing but itself, since working out what
       # else it matches is the guessing #conflicts_with? refuses to do.
       #
@@ -159,7 +160,7 @@ module Agent
       def covers?(other)
         return true if same_as?(other)
 
-        recursive? && contains?(folded_fixed_part, other.folded_fixed_part)
+        (recursive? || pattern == fixed_part) && contains?(folded_fixed_part, other.folded_fixed_part)
       end
 
       # Whether `other` is this claim, whatever case either was typed in. A

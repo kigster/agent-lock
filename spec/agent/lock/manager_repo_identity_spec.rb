@@ -215,6 +215,13 @@ RSpec.describe Agent::Lock::Manager, type: :checkout do
       end
     end
 
+    it "is reported first to whoever claims the scope in this checkout, and not in another" do
+      aggregate_failures do
+        expect(manager_in(one, "agent-three").acquire("lib/**").status).to eq(:interrupted)
+        expect(manager_in(two, "agent-two").acquire("lib/**").status).to eq(:acquired)
+      end
+    end
+
     it "rebinds the claim to the branch it is resumed on, where other checkouts see it" do
       resumed = manager_in(one, "agent-one").resume("lib/**")
 

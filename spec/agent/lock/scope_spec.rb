@@ -125,10 +125,6 @@ RSpec.describe Agent::Lock::Scope, type: :checkout do
     end
   end
 
-  # APFS and NTFS, where most checkouts live, find `README.md` under
-  # `readme.md` too. Compared byte for byte, those were two scopes that never
-  # met, and two agents each held "the" file. Names are folded for every
-  # tree, not only the ones on such a filesystem: see Scope's own comment.
   describe "a path that becomes a directory, or stops being one" do
     it "is the same scope with and without its double star" do
       plain, deep = %w[lib lib/**].map { |text| described_class.new(text) }
@@ -148,8 +144,22 @@ RSpec.describe Agent::Lock::Scope, type: :checkout do
     it "keeps a glob apart from the same glob with a double star under it" do
       expect(described_class.new("lib/*").same_as?(described_class.new("lib/*/**"))).to be(false)
     end
+
+    it "covers what is under it with or without its double star, and nothing beside it" do
+      inside, beside = %w[lib/a.rb library/a.rb].map { |text| described_class.new(text) }
+
+      aggregate_failures do
+        expect(described_class.new("lib").covers?(inside)).to be(true)
+        expect(described_class.new("lib").covers?(beside)).to be(false)
+        expect(described_class.new("lib/*.rb").covers?(inside)).to be(false)
+      end
+    end
   end
 
+  # APFS and NTFS, where most checkouts live, find `README.md` under
+  # `readme.md` too. Compared byte for byte, those were two scopes that never
+  # met, and two agents each held "the" file. Names are folded for every
+  # tree, not only the ones on such a filesystem: see Scope's own comment.
   describe "case" do
     it "sees one file in two names that differ only in case" do
       expect(parse["README.md"]).to be_conflicts_with(parse["readme.md"])
