@@ -302,6 +302,16 @@ RSpec.describe Agent::Lock::Manager, type: :checkout do
       end
     end
 
+    it "is not resumed by that holder in another letter case either" do
+      newcomer.acquire("alpha")
+      FileUtils.mkdir_p(File.join(one, "alpha"))
+
+      aggregate_failures do
+        expect(newcomer.resume("Alpha").status).to eq(:interrupted)
+        expect(newcomer.mine.records.size).to eq(1)
+      end
+    end
+
     it "gives way to work interrupted on feature, which `acquire` names and `resume` takes" do
       interrupt(two, "on-feature")
       FileUtils.mkdir_p(File.join(one, "alpha"))

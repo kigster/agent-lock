@@ -42,7 +42,8 @@ module Agent
         # @param prefer [Proc, nil] the record wanted when there is a choice
         # @return [Record, nil]
         def locate(scope, prefer: nil)
-          scanned = scopes(scope).flat_map { |each| store.all.select { spelling_of?(each, it) } }
+          stored = store.all
+          scanned = scopes(scope).flat_map { |each| stored.select { spelling_of?(each, it) } }
           found = [*by_id(scope), *scanned].uniq(&:id)
           (prefer && found.find(&prefer)) || found.first
         end
@@ -58,15 +59,15 @@ module Agent
 
         # The orphan's own spelling, which may differ in case from the one
         # typed: the id is made from the scope the record states. One found
-        # under the scope's twin takes the spelling its path has now, so it
-        # cannot stand beside a live lock on the same path.
+        # under the scope's twin takes the form its path has now, still in its
+        # own letter case, so a lock on the path in that case is found first.
         #
         # @param record [Record] the orphan being resumed
         # @param scope [Scope] the one asked for
         # @return [Scope] the one to resume it under
         def spelling(record, scope)
           stated = record.scope_object
-          stated.same_as?(scope) ? stated : scope
+          stated.same_as?(scope) ? stated : stated.twin
         end
 
         # @param records [Array<Record>]
