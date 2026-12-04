@@ -125,6 +125,27 @@ RSpec.describe Agent::Lock::Scope, type: :checkout do
     end
   end
 
+  describe "a path that becomes a directory, or stops being one" do
+    it "has a twin, which is how it would have been stored then" do
+      expect(%w[lib lib/** lib/a.rb].map { |text| described_class.new(text).twin.to_s })
+        .to eq(%w[lib/** lib lib/a.rb/**])
+    end
+
+    it "has none when it is the whole tree or a partial glob" do
+      expect(%w[** lib/* lib/*/** *.rb].map { |text| described_class.new(text).twin }).to all(be_nil)
+    end
+
+    it "covers what is under it in either form, and nothing beside it" do
+      inside, beside = %w[lib/a.rb library/a.rb].map { |text| described_class.new(text) }
+
+      aggregate_failures do
+        expect(described_class.new("lib").covers?(inside)).to be(true)
+        expect(described_class.new("lib").covers?(beside)).to be(false)
+        expect(described_class.new("lib/*.rb").covers?(inside)).to be(false)
+      end
+    end
+  end
+
   # APFS and NTFS, where most checkouts live, find `README.md` under
   # `readme.md` too. Compared byte for byte, those were two scopes that never
   # met, and two agents each held "the" file. Names are folded for every

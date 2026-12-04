@@ -146,7 +146,8 @@ module Agent
 
       # Whether holding this scope already means holding `other`, which is a
       # stricter question than whether the two overlap. Only a scope that
-      # takes everything under a directory can promise that; a partial glob
+      # takes everything under a path can promise that. One with no wildcard
+      # does, since no stranger can claim anything below it; a partial glob
       # such as `lib/*.rb` covers nothing but itself, since working out what
       # else it matches is the guessing #conflicts_with? refuses to do.
       #
@@ -159,7 +160,7 @@ module Agent
       def covers?(other)
         return true if same_as?(other)
 
-        recursive? && contains?(folded_fixed_part, other.folded_fixed_part)
+        (recursive? || pattern == fixed_part) && contains?(folded_fixed_part, other.folded_fixed_part)
       end
 
       # Whether `other` is this claim, whatever case either was typed in. A
@@ -176,6 +177,22 @@ module Agent
 
       # @return [Boolean] the whole tree, or everything under one directory
       def recursive? = [ALL, "#{fixed_part}/#{ALL}"].include?(pattern)
+
+      # The same path as {.parse} would have written it had it been a directory
+      # when this was not, or the reverse. A path claimed before it was created
+      # is stored as `lib`, and asked for as `lib/**` ever after.
+      #
+      # @example
+      #   Scope.new("lib").twin.to_s      # => "lib/**"
+      #   Scope.new("lib/**").twin.to_s   # => "lib"
+      #
+      # @return [Scope, nil] nil for the whole tree and for any other glob
+      def twin
+        return if fixed_part.empty?
+        return Scope.new("#{pattern}/#{ALL}") if pattern == fixed_part
+
+        Scope.new(fixed_part) if recursive?
+      end
 
       # @return [String] safe to use in a filename
       def slug
