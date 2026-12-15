@@ -16,23 +16,34 @@ module Agent
 
           argument :scope, required: true, desc: "The scope exactly as it was claimed"
 
-          example ["'docs/**'"]
+          option :branch, type: :string,
+                          desc: "Break the lock on the path taken on this branch, when several branches hold one"
+
+          example ["'docs/**'", "'docs/**' --branch feature-x"]
 
           # @param scope [String]
-          # @param options [Hash] `:dir`, `:locking_strategy`, `:redis_url`
-          # @return [Manager::Result] :broken or :not_found
+          # @param options [Hash] `:dir`, `:locking_strategy`, `:redis_url`, `:branch`
+          # @return [Manager::Result] :broken, :not_found or :ambiguous
           def call(scope:, **options)
-            result = manager(options).break_lock(scope)
+            result = manager(options).break_lock(scope, branch: options[:branch])
 
-            if result.status == :not_found
-              say("NOT LOCKED #{scope}")
-            else
-              warn_("BREAKING #{scope_of(result.record)}, held by #{holder_of(result.record)}")
-              warn_("  intent: #{printable(result.record.intent, lines: true)}") unless result.record.intent.empty?
-              say("Broken. You are responsible for having announced this first.")
+            case result.status
+            when :not_found then say("NOT LOCKED #{scope}")
+            when :ambiguous then report_ambiguous(result.records, scope, "break")
+            else report_broken(result.record)
             end
 
             finish(result)
+          end
+
+          private
+
+          # @param record [Record]
+          # @return [void]
+          def report_broken(record)
+            warn_("BREAKING #{scope_of(record)}, held by #{holder_of(record)} #{branch_and_host(record)}")
+            warn_("  intent: #{printable(record.intent, lines: true)}") unless record.intent.empty?
+            say("Broken. You are responsible for having announced this first.")
           end
         end
       end

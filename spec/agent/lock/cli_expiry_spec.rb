@@ -1,0 +1,115 @@
+# frozen_string_literal: true
+
+# The 5.0 command-line surface: `renew`, `--ttl`, `break --branch`,
+# `release-all --dry-run`, and a `--dir` that names nothing.
+RSpec.describe Agent::Lock::CLI do
+  include_context "a CLI"
+
+  # A lock on `docs/**` taken on another branch of this repository.
+  #
+  # @param branch [String]
+  # @param agent [String]
+  # @return [void]
+  def plant_on(branch, agent: "builder")
+    cd(".") do
+      tree = Agent::Lock::Tree.for
+      identity = Agent::Lock::Identity.new(env: { "AGENT_ID" => agent })
+      record = Agent::Lock::Record.build(
+        scope: Agent::Lock::Scope.parse("docs/**", tree: tree), tree: tree, identity: identity, intent: "planted"
+      )
+      Agent::Lock::Store.for(tree).create(record.with(id: "docs-#{branch}", branch: branch, tree: "/gone/#{branch}"))
+    end
+  end
+
+  describe "renew" do
+    it "renews every lock of yours and says when each expires" do
+      agent_lock("acquire workflow 'rewriting'")
+      agent_lock("acquire docs 'documenting'")
+
+      command = agent_lock("renew --ttl 2h")
+
+      aggregate_failures do
+        expect(command.exit_status).to eq(0)
+        expect(command.stdout).to match(%r{RENEWED workflow/\*\*  \(expires \S+Z, 2h after a touch\)})
+        expect(command.stdout).to include("Renewed 2 lock(s).")
+      end
+    end
+
+    it "exits 1 for a scope nobody holds, and for somebody else's" do
+      agent_lock("acquire workflow")
+      set_environment_variable("AGENT_ID", "other")
+
+      expect([agent_lock("renew docs").exit_status, agent_lock("renew workflow").stderr])
+        .to match([1, %r{REFUSED: workflow/\*\* is held by test-agent}])
+    end
+
+    it "says to resume interrupted work first" do
+      agent_lock("acquire workflow")
+      agent_lock("note workflow 'halfway'")
+      cd(".") do
+        store = Agent::Lock::Store.for(Agent::Lock::Tree.for)
+        store.update(store.all.first.with(status: Agent::Lock::Record::ORPHANED))
+      end
+
+      expect(agent_lock("renew workflow").stderr).to include("resume it before renewing it")
+    end
+  end
+
+  describe "--ttl" do
+    it "refuses forever with one line and exit 2" do
+      command = agent_lock("acquire workflow --ttl 0")
+
+      expect([command.exit_status, command.stderr.lines.size, command.stderr])
+        .to match([2, 1, /--ttl: "0" is too short; every lock expires, and the minimum is 60 seconds/])
+    end
+  end
+
+  describe "--dir" do
+    it "names a directory that does not exist in one line, and exits 2" do
+      command = agent_lock("break --dir /no/such/checkout docs")
+
+      expect([command.exit_status,
+              command.stderr.strip]).to eq([2, "ERROR: agent-lock: no such directory: /no/such/checkout"])
+    end
+  end
+
+  describe "break" do
+    it "breaks the one lock on another branch, naming its branch and host" do
+      plant_on("feature-x")
+
+      command = agent_lock("break docs")
+
+      expect([command.exit_status,
+              command.stderr]).to match([0, %r{BREAKING docs/\*\*, held by builder on branch feature-x \(host }])
+    end
+
+    it "lists the branches and the flag that picks one when several hold it" do
+      plant_on("feature-x")
+      plant_on("feature-y")
+
+      command = agent_lock("break docs")
+
+      aggregate_failures do
+        expect(command.exit_status).to eq(1)
+        expect(command.stderr).to include("AMBIGUOUS: docs is locked on 2 branches")
+        expect(command.stderr).to include("agent-lock break 'docs/**' --branch feature-y")
+        expect(agent_lock("break docs --branch feature-y").exit_status).to eq(0)
+      end
+    end
+  end
+
+  describe "release-all" do
+    it "groups what it released by repository and store, and previews with -n" do
+      agent_lock("acquire workflow")
+      preview = agent_lock("release-all -n")
+      command = agent_lock("release-all")
+
+      aggregate_failures do
+        expect(preview.stdout).to include("WOULD RELEASE workflow/**  branch main on ")
+        expect(preview.stdout).to include("Would release 1 lock(s).")
+        expect(command.stdout).to match(%r{^\S.* \((file store|v\d+)\)\n  RELEASED workflow/\*\*})
+        expect(agent_lock("list").stdout).to include("No locks held")
+      end
+    end
+  end
+end

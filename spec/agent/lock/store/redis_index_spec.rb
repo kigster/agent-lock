@@ -112,7 +112,7 @@ RSpec.describe Agent::Lock::Store::RedisIndex, type: :checkout do
     planted = plant(checkout, "git@github.com:kigster/laser-cutter.git", "lib/**", "luke")
     store = Agent::Lock::Store::RedisStore.new(planted, client: redis)
     record = store.all.first
-    store.update(record.with(host: "elsewhere"))
+    store.update(record.with(**another_node("elsewhere")))
     dead = store.all.first
 
     gone = record.with(host: Socket.gethostname, pid: 2**22, started: "no-such-start")

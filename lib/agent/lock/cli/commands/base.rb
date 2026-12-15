@@ -135,6 +135,30 @@ module Agent
             end
           end
 
+          # @param record [Record]
+          # @return [String] `on branch B (host H)`
+          def branch_and_host(record)
+            "on branch #{printable(record.branch || "(detached)")} (host #{printable(record.host || "unknown")})"
+          end
+
+          # Several branches hold a lock on the path, and the command will not
+          # pick one: each is listed with the flag that picks it.
+          #
+          # @param records [Array<Record>]
+          # @param scope [String] as typed
+          # @param verb [String] `break` or `release`, what was asked
+          # @return [void]
+          def report_ambiguous(records, scope, verb)
+            warn_("AMBIGUOUS: #{printable(scope)} is locked on #{records.size} branches; nothing to #{verb} " \
+                  "until you name one")
+            records.each do |record|
+              warn_("  #{scope_of(record)}  by #{holder_of(record)}  #{branch_and_host(record)}")
+              next unless record.branch
+
+              warn_("    #{program} break #{shell(record.scope)} --branch #{shell(record.branch)}")
+            end
+          end
+
           # The two ways out of an interrupted lock, spelled out rather than
           # left to be looked up, since each throws away something different.
           #
@@ -175,7 +199,8 @@ module Agent
           # @return [Hash]
           def as_json(record, stale_minutes)
             Record::FIELDS.to_h { |field| [field, record.public_send(field)] }
-                          .merge(intent: record.intent, stale: record.stale?(stale_minutes))
+                          .merge(intent: record.intent, stale: record.stale?(stale_minutes),
+                                 expires_at: record.expires_at(Ttl::DEFAULT)&.utc&.iso8601)
           end
         end
       end

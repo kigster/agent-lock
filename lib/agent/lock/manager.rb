@@ -4,12 +4,15 @@ require_relative "freeze"
 require_relative "identity"
 require_relative "manager/enforcement"
 require_relative "manager/lookup"
+require_relative "manager/renewal"
+require_relative "manager/giving_up"
 require_relative "manager/switch"
 require_relative "manager/thaw"
 require_relative "record"
 require_relative "scope"
 require_relative "store"
 require_relative "tree"
+require_relative "ttl"
 
 module Agent
   module Lock
@@ -30,15 +33,15 @@ module Agent
       #   @return [String, nil] a warning worth printing, such as a partial freeze
       Result = Data.define(:status, :records, :message) do
         # @return [Integer] what the process should exit with
-        def code = %i[held refused not_found interrupted parent_scope occupied].include?(status) ? 1 : 0
+        def code = %i[held refused not_found interrupted parent_scope occupied ambiguous].include?(status) ? 1 : 0
 
         # @return [Record, nil] the one record most results are about
         def record = records.first
       end
 
-      # Minutes untouched before a lock is reported STALE, and before one
-      # whose holder cannot be checked expires. AGENT_LOCK_STALE_MINUTES
-      # overrides it.
+      # Minutes untouched before a lock is reported STALE. A display hint
+      # only: when a lock expires is its time limit's business, see {Ttl}.
+      # AGENT_LOCK_STALE_MINUTES overrides it.
       DEFAULT_STALE_MINUTES = 120
 
       # @!attribute [r] tree
@@ -49,23 +52,34 @@ module Agent
       #   @return [Identity] who every lock it takes is signed by
       attr_reader :tree, :store, :identity
 
+      include GivingUp
+
       # @param tree [Tree] the checkout to work on
       # @param identity [Identity] who the locks are signed by
       # @param stale_minutes [Integer, nil] nil reads AGENT_LOCK_STALE_MINUTES
       # @param store [FileSystemStore, RedisStore, nil] nil picks the tree's backend
-      def initialize(tree: Tree.for, identity: Identity.current, stale_minutes: nil, store: nil)
+      # @param ttl [String, Integer, nil] the time limit of the locks this
+      #   manager takes or renews, as `--ttl` gives it; nil resolves it, see {Ttl.resolve}
+      # @raise [Error] for a `ttl` that is not a duration of at least {Ttl::MINIMUM}
+      def initialize(tree: Tree.for, identity: Identity.current, stale_minutes: nil, store: nil, ttl: nil)
         @tree = tree
         @store = store || Store.for(tree)
         @identity = identity
         @stale_minutes = stale_minutes
+        @ttl_given = ttl.nil? ? nil : Ttl.parse(ttl)
       end
 
-      # @return [Integer] how long a lock whose holder cannot be checked is
-      #   trusted for, and how long a live one goes untouched before it is
+      # @return [Integer] how long a live lock goes untouched before it is
       #   reported stale
       def stale_minutes
         @stale_minutes ||= Integer(ENV.fetch("AGENT_LOCK_STALE_MINUTES", DEFAULT_STALE_MINUTES))
       end
+
+      # @return [Integer] seconds a lock this manager takes lives after its
+      #   last touch: `ttl:`, then AGENT_LOCK_TTL_SECONDS, then the
+      #   checkout's `.openlanes.yml`, then {Ttl::DEFAULT}
+      # @raise [Error] for a configured value that is not a duration
+      def ttl = @ttl ||= @ttl_given || Ttl.resolve(root: tree.root)
 
       # Claim a scope, unless something overlapping stands in the way.
       #
@@ -91,20 +105,6 @@ module Agent
         return outcome unless enforce && outcome.status == :acquired
 
         enforce_on(outcome.record, scope, wide: wide)
-      end
-
-      # @param path [String]
-      # @return [Result]
-      def release(path)
-        scope = Scope.parse(path, tree: tree)
-        exclusively do
-          record = lookup.locate(scope, prefer: ->(found) { found.held_by?(identity) })
-          next result(:not_found, []) if record.nil?
-          next result(:refused, [record]) unless record.held_by?(identity)
-
-          drop(record)
-          result(:released, [record])
-        end
       end
 
       # Whether this session may write in a scope. A parent's lock alone does
@@ -140,36 +140,34 @@ module Agent
         result(:listed, after_reap { store.all.select { |record| record.held_by?(identity) } })
       end
 
-      # @return [Result]
-      def release_all
-        mine = ->(record) { record.held_by?(identity) }
-        result(:released, exclusively { store.all.select(&mine).each { |record| drop(record) } })
-      end
-
-      # @param path [String]
-      # @return [Result]
-      def break_lock(path)
-        scope = Scope.parse(path, tree: tree)
+      # Start the clock of this session's own locks over, see {Ttl}. A
+      # sub-agent's locks are its own to renew: a parent's heartbeat must
+      # not keep a stuck child's claim alive.
+      #
+      # @param path [String, nil] one lock; nil renews every lock this
+      #   session signed in this repository
+      # @return [Result] :renewed with the records as written, :not_found,
+      #   :refused for somebody else's lock, or :interrupted for an orphan
+      def renew(path = nil)
+        scope = path && Scope.parse(path, tree: tree)
         exclusively do
-          record = lookup.locate(scope)
-          next result(:not_found, []) if record.nil?
-
-          drop(record)
-          result(:broken, [record])
+          sweep
+          result(*renewal.renew(scope))
         end
       end
 
-      # Locks whose holder is provably gone, or, for a holder on another host
-      # that cannot be asked, that nobody has touched in so long that nobody
-      # can say. A live holder's lock is never among them, however old; see
-      # Record#expired?. Reaped before any decision that depends on them,
-      # never on a schedule.
+      # Locks past their time limit, untouched by their holder, and locks
+      # whose holder is provably gone; see Record#expired?. Reaped before any
+      # decision that depends on them, never on a schedule. In Redis a lapsed
+      # lock's key has usually expired already.
       #
-      # A lock with nothing written in it is deleted. One whose holder wrote
-      # down what it was doing is orphaned instead: the process is gone, the
-      # claim is void, but the notes are the only record of work interrupted
-      # halfway, and a reboot is the most likely reason there are any. Whoever
-      # comes next sees them, and `resume` takes the lock and the notes back.
+      # A lock past its limit is deleted, notes and all, as Redis deletes its
+      # key. One whose holder died with notes in it, inside its limit, is
+      # orphaned instead: the process is gone, the claim is void, but the
+      # notes are the only record of work interrupted halfway, and a reboot is
+      # the most likely reason there are any. Whoever comes next sees them,
+      # and `resume` takes the lock and the notes back. An orphan lives one
+      # more time limit from the moment it was orphaned.
       #
       # Takes the store's mutex, so it is not for use inside another
       # `synchronize`: the verbs here call {#sweep} there instead.
@@ -190,7 +188,7 @@ module Agent
           next result(:not_found, []) if record.nil?
           next result(:refused, [record]) unless record.held_by?(identity)
 
-          updated = record.note(text)
+          updated = renewal.noted(record, text)
           store.update(updated)
           result(:noted, [updated])
         end
@@ -268,11 +266,14 @@ module Agent
       #
       # @return [Array<Record>] what it cleared out of the way
       def sweep
-        store.all.select { |record| record.active? && record.expired?(stale_minutes) }.map do |record|
-          record.notes? ? orphan(record) : drop(record)
+        store.all.select { |record| record.expired?(ttl) }.map do |record|
+          record.active? && record.notes? && !record.lapsed?(ttl) ? orphan(record) : drop(record)
           record
         end
       end
+
+      # @return [Renewal]
+      def renewal = Renewal.new(store, identity:, lookup:, given: @ttl_given, resolved: method(:ttl))
 
       # The critical section of #acquire: the scan, and the write it justifies.
       #
@@ -282,9 +283,10 @@ module Agent
       def take(scope, intent)
         sweep
         refusal = why_not(scope)
+        return result(:already_mine, renewal.touch_own(refusal.records)) if refusal&.status == :already_mine
         return refusal if refusal
 
-        record = Record.build(scope: scope, tree: tree, identity: identity, intent: intent)
+        record = Record.build(scope: scope, tree: tree, identity: identity, intent: intent, ttl: ttl)
         store.create(record) ? result(:acquired, [record]) : result(:held, conflicts(scope))
       end
 
@@ -329,7 +331,7 @@ module Agent
       # @param scope [Scope]
       # @return [Result, nil]
       def interrupted(scope)
-        record = lookup.by_id(scope).find(&:orphaned?)
+        record = lookup.orphan_on_branch(scope)
         result(:interrupted, [record]) if record
       end
 
@@ -370,7 +372,8 @@ module Agent
       # @return [void]
       def orphan(record)
         unreachable = Thaw.call(record)
-        store.update(record.with(status: Record::ORPHANED, frozen_paths: unreachable, updated_at: Time.now.utc.iso8601))
+        store.update(record.with(status: Record::ORPHANED, frozen_paths: unreachable,
+                                 updated_at: Time.now.utc.iso8601, ttl: record.lifetime(ttl)))
       end
 
       # Thawed where the lock was taken, not where this command runs: a lock
@@ -403,7 +406,7 @@ module Agent
       # @param scope [Scope]
       # @return [Result]
       def rebind(record, scope)
-        adopted = record.resumed(tree: tree, scope: scope, identity: identity).with(frozen_paths: [])
+        adopted = record.resumed(tree: tree, scope: scope, identity: identity, ttl: ttl).with(frozen_paths: [])
         moved = adopted.id != record.id
         if moved && replace(record, adopted, scope).nil?
           return result(:interrupted, [lookup.besides(record, scope)].compact)

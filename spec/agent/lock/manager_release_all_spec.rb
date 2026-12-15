@@ -1,0 +1,89 @@
+# frozen_string_literal: true
+
+require "fileutils"
+require "redis"
+require "tmpdir"
+
+# `release-all` on Redis gives back everything a session holds in that Redis:
+# every repository, and every key format any version of this gem wrote.
+RSpec.describe Agent::Lock::Manager, type: :checkout do
+  let(:redis) { Redis.new(url: RedisHelpers::TEST_REDIS_URL) }
+  let(:other) { File.realpath(Dir.mktmpdir("agent-lock-other")) }
+
+  before do
+    skip "no Redis on #{RedisHelpers::TEST_REDIS_URL}" unless redis_reachable?(RedisHelpers::TEST_REDIS_URL)
+    there = repository(other, "git@github.com:example/gadgets.git")
+    manager_in(here, "luke").acquire("lib/**")
+    manager_in(there, "luke").acquire("lib/**")
+    manager_in(there, "rey").acquire("docs/**")
+    manager_in(there, "kid", parent: "luke").acquire("tests/**")
+    redis.set(v4_key, older_lock("luke", "lib/**"))
+    redis.set(legacy_key, older_lock("luke", "docs/**"))
+    redis.set("agent-lock:0f3a5b6c7d8e:docs-other", older_lock("parent-of-luke", "docs/**"))
+  end
+
+  after do
+    FileUtils.rm_rf(other)
+    redis.flushdb if redis_reachable?(RedisHelpers::TEST_REDIS_URL)
+  end
+
+  # @return [Agent::Lock::Tree]
+  def here = repository(checkout, "git@github.com:example/widgets.git")
+
+  # @return [String] a lock under the 4.x label
+  def v4_key = "[alock-v4-example/widgets]-#{"a" * 64}:lib-1234abcd"
+
+  # @return [String] a lock under the prefix 0.x to 3.x wrote
+  def legacy_key = "agent-lock:0f3a5b6c7d8e:docs-1234abcd"
+
+  # @return [Agent::Lock::Manager::Result]
+  def released = manager_in(here, "luke", parent: "parent-of-luke").release_all
+
+  # @param dir [String]
+  # @param origin [String]
+  # @return [Agent::Lock::Tree]
+  def repository(dir, origin)
+    system("git", "init", "-q", "-b", "main", dir, out: File::NULL, err: File::NULL)
+    system("git", "-C", dir, "remote", "add", "origin", origin, out: File::NULL, err: File::NULL)
+    FileUtils.mkdir_p(File.join(dir, "lib"))
+    Agent::Lock::Tree.for(dir)
+  end
+
+  # @return [Agent::Lock::Manager]
+  def manager_in(tree, id, parent: nil)
+    env = { "AGENT_ID" => id, "AGENT_PARENT_ID" => parent }.compact
+    Agent::Lock::Manager.new(tree: tree, identity: Agent::Lock::Identity.new(env: env),
+                             store: Agent::Lock::Store::RedisStore.new(tree, client: redis))
+  end
+
+  # A lock document in the shape an older gem wrote it: none of the fields
+  # added since, and no time limit.
+  #
+  # @return [String]
+  def older_lock(agent, scope, parent: nil)
+    front = { "agent_id" => agent, "parent_agent_id" => parent, "scope" => scope, "tree" => "/srv/old",
+              "worktree" => false, "pid" => 1, "host" => "build-box", "created_at" => "2026-01-01T00:00:00Z",
+              "status" => "active" }.compact
+    "#{YAML.dump(front)}---\n\nold work\n"
+  end
+
+  it "releases the caller's locks and its sub-agents' in every repository and key format" do
+    origins = released.records.map { Agent::Lock::Store::RedisIndex.origin(it) }.sort
+    major = "v#{Agent::Lock::VERSION.split(".").first}"
+
+    expect(origins).to eq([["/srv/old", "v0-v3"], ["example/gadgets", major], ["example/gadgets", major],
+                           ["example/widgets", major], ["example/widgets", "v4"]].sort)
+  end
+
+  it "leaves everybody else's, its parent's included" do
+    released
+
+    expect(redis.keys("*").reject { it.end_with?("-mutex") }.size).to eq(2)
+  end
+
+  it "releases nothing on a dry run, and says what it would" do
+    preview = manager_in(here, "luke").release_all(dry_run: true)
+
+    expect([preview.records.size, redis.exists?(v4_key, legacy_key)]).to eq([5, true])
+  end
+end

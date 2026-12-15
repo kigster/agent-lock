@@ -48,6 +48,47 @@ module Agent
           (prefer && found.find(&prefer)) || found.first
         end
 
+        # What `break` breaks: this branch's lock on the path, or else every
+        # lock on it on any branch, for the caller to refuse when there are
+        # several. A named branch skips straight to that branch's.
+        #
+        # @param scope [Scope]
+        # @param branch [String, nil]
+        # @return [Array<Record>]
+        def target(scope, branch: nil)
+          here = branch.nil? ? locate(scope) : nil
+          here ? [here] : anywhere(scope, branch:)
+        end
+
+        # The locks on the path on any branch of this repository, every one
+        # `list` shows: what `break` falls back to when this branch has none.
+        # A lock taken on another branch, in a worktree removed since, is
+        # listed and would otherwise answer NOT LOCKED to everything.
+        #
+        # @param scope [Scope]
+        # @param branch [String, nil] only the locks taken on this branch
+        # @return [Array<Record>]
+        def anywhere(scope, branch: nil)
+          wanted = scopes(scope)
+          store.all.select { |record| wanted.any? { record.scope_object.same_as?(it) } }
+               .select { |record| branch.nil? || record.branch == branch }
+               .uniq { [it.id, it.lock_key] }
+        end
+
+        # The interrupted work on the path on this branch, whichever case its
+        # path was typed in, and under the scope's twin as well. This branch
+        # only: work interrupted on another branch is that branch's to resume.
+        #
+        # @param scope [Scope]
+        # @return [Record, nil]
+        def orphan_on_branch(scope)
+          by_id(scope).find(&:orphaned?) ||
+            store.all.find do |record|
+              record.orphaned? && record.lock_key == tree.lock_key &&
+                scopes(scope).any? { record.scope_object.same_as?(it) }
+            end
+        end
+
         # @param scope [Scope]
         # @return [Array<Record>] this branch's locks on the path: the scope's own, then its twin's
         def by_id(scope) = scopes(scope).filter_map { store.find(it) }

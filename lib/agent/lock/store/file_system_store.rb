@@ -126,6 +126,14 @@ module Agent
         # @return [void]
         def delete(record) = FileUtils.rm_f(record.path || path_for(record.id))
 
+        # The file store lives inside one repository's `.git`, so this is
+        # every lock of this repository the identity holds, and nothing
+        # beyond it: unlike Redis, no other repository's locks can be reached.
+        #
+        # @param identity [Identity]
+        # @return [Array<Record>]
+        def held_anywhere(identity) = all.select { |record| record.held_by?(identity) }
+
         # @param id [String]
         # @return [String]
         def path_for(id) = File.join(dir, "#{id}#{SUFFIX}")

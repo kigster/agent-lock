@@ -1,0 +1,82 @@
+# frozen_string_literal: true
+
+module Agent
+  module Lock
+    class Manager
+      # Starts a lock's clock over: what `renew`, `note` and acquiring a
+      # scope you already hold have in common. See Record#expired? for the
+      # rule the clock serves.
+      #
+      # A touch keeps the lock's own limit unless the caller named another
+      # (`--ttl`, the facade's `ttl:`). A lock an older gem wrote states no
+      # limit, and takes the one this process resolved, see {Ttl.resolve}.
+      #
+      # Only the locks a session signed itself are renewed, never a
+      # sub-agent's: a parent's heartbeat must not keep a stuck child's
+      # claim alive.
+      class Renewal
+        # @param store [Store::FileSystemStore, Store::RedisStore]
+        # @param identity [Identity] who is renewing
+        # @param lookup [Lookup]
+        # @param given [Integer, nil] the limit the caller named, if any
+        # @param resolved [#call] returns the limit this process resolved
+        def initialize(store, identity:, lookup:, given:, resolved:)
+          @store = store
+          @identity = identity
+          @lookup = lookup
+          @given = given
+          @resolved = resolved
+        end
+
+        # @param scope [Scope, nil] one lock; nil for every lock the session signed
+        # @return [Array(Symbol, Array<Record>)] :renewed with the records as
+        #   written, :not_found, :interrupted for an orphan, or :refused for
+        #   somebody else's lock
+        def renew(scope)
+          return [:renewed, touch(own)] if scope.nil?
+
+          record = @lookup.locate(scope, prefer: ->(found) { found.signed_by?(@identity) })
+          return [:not_found, []] if record.nil?
+          return [:interrupted, [record]] if record.orphaned?
+          return [:refused, [record]] unless record.signed_by?(@identity)
+
+          [:renewed, touch([record])]
+        end
+
+        # Acquiring a scope you already hold is a touch. Only the locks this
+        # session signed are touched.
+        #
+        # @param records [Array<Record>] the locks covering the scope
+        # @return [Array<Record>] the same locks, as they now stand
+        def touch_own(records)
+          records.map { |record| record.signed_by?(@identity) ? touch([record]).first : record }
+        end
+
+        # @param record [Record]
+        # @param text [String]
+        # @return [Record] the record with the note in it, touched, not yet written
+        def noted(record, text) = record.note(text).with(ttl: ttl_for(record))
+
+        # @param record [Record]
+        # @return [Integer] the limit a touch writes into `record`
+        def ttl_for(record) = @given || record.ttl || @resolved.call
+
+        # Writes each record back, touched. The store refreshes a Redis
+        # key's expiry with it.
+        #
+        # @param records [Array<Record>]
+        # @return [Array<Record>] the records as written
+        def touch(records)
+          records.map do |record|
+            record.touched(ttl: ttl_for(record)).tap { |updated| @store.update(updated) }
+          end
+        end
+
+        private
+
+        # @return [Array<Record>] the live locks this session signed, on every branch
+        def own = @store.all.select { |record| record.active? && record.signed_by?(@identity) }
+      end
+    end
+  end
+end

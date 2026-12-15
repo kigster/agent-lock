@@ -33,6 +33,11 @@ module Agent
             "REFUSED: #{Refusal.scope_of(result.record)} is held by #{Refusal.holder_of(result.record)}, not you"
           },
           not_found: ->(_result, scope) { "NOT LOCKED #{scope}, take the lock before writing in it" },
+          ambiguous: lambda { |result, scope|
+            branches = result.records.map { |record| Text.printable(record.branch || "(detached)") }
+            "AMBIGUOUS: #{Text.printable(scope)} is locked on #{branches.size} branches " \
+              "(#{branches.join(", ")}); pass branch: to break_lock to name one"
+          },
           differs: lambda { |result, _scope|
             "REFUSED: #{result.path} differs from the copy this gem ships; pass overwrite: true to replace it"
           },
@@ -43,7 +48,7 @@ module Agent
 
         # Refused by every verb that can return them. `:not_found` is not:
         # releasing or breaking a free scope is a success.
-        REFUSING = %i[held parent_scope interrupted refused differs linked].freeze
+        REFUSING = %i[held parent_scope interrupted refused differs linked ambiguous].freeze
 
         module_function
 

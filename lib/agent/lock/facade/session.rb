@@ -3,6 +3,7 @@
 require_relative "../identity"
 require_relative "../manager"
 require_relative "../tree"
+require_relative "../ttl"
 
 module Agent
   module Lock
@@ -24,6 +25,8 @@ module Agent
         # @param parent_id [String, false, nil] the parent when a call does
         #   not pass one; `false` says there is none, where nil infers it
         # @param stale_minutes [Integer, nil] nil reads `AGENT_LOCK_STALE_MINUTES`
+        # @param ttl [String, Integer, nil] the time limit of the locks it takes
+        #   or renews, `4h` or seconds; nil resolves it as `alock` does, see {Ttl.resolve}
         # @param holder [Symbol, nil] `:process`, the default, ties a lock to this Ruby process,
         #   so a host that crashes is reaped like a dead `alock` session;
         #   `:session` ties it to the first non-shell ancestor, as `alock`
@@ -31,17 +34,19 @@ module Agent
         # @param session_name [String, nil] the session's name, in place of
         #   `CLAUDE_SESSION_ID` and the fingerprint: a plan id, a job id.
         #   Its locks are tied to no process, so they survive any restart of
-        #   the host and lapse only when untouched for `stale_minutes`
+        #   the host and lapse only when untouched for their time limit
         # @raise [ArgumentError] for any other holder, for `holder:` given
         #   beside `session_name:`, which ties a lock to no process at all,
         #   and for a name that is not one
         # rubocop:disable-next Metrics/ParameterLists
-        def initialize(backend, agent_id: nil, parent_id: nil, stale_minutes: nil, holder: nil, session_name: nil)
+        def initialize(backend, agent_id: nil, parent_id: nil, stale_minutes: nil, ttl: nil, holder: nil,
+                       session_name: nil)
           @holder = Session.holder!(holder, named: !session_name.nil?)
           @backend = backend
           @agent_id = agent_id
           @parent_id = Session.parent!(parent_id)
           @stale_minutes = stale_minutes
+          @ttl = ttl.nil? ? nil : Ttl.parse(ttl, source: "ttl")
           @session_name = Session.name!(session_name)
           freeze
         end
@@ -92,13 +97,16 @@ module Agent
         # @param agent_id [String, nil] overrides the session's default
         # @param parent_id [String, false, nil] overrides the session's default
         # @param stale_minutes [Integer, nil] overrides the session's default
+        # @param ttl [String, Integer, nil] overrides the session's default
         # @param session_name [String, nil] overrides the session's default
         # @return [Manager] bound to that checkout, this backend and that identity
-        def manager(dir: nil, agent_id: nil, parent_id: nil, stale_minutes: nil, session_name: nil)
+        # @raise [Error] for a `ttl` that is not a duration of at least {Ttl::MINIMUM}
+        # rubocop:disable-next Metrics/ParameterLists
+        def manager(dir: nil, agent_id: nil, parent_id: nil, stale_minutes: nil, ttl: nil, session_name: nil)
           tree = Tree.for(dir || ".")
           Manager.new(tree: tree, store: @backend.store_for(tree),
                       identity: identity(agent_id:, parent_id:, session_name:),
-                      stale_minutes: stale_minutes || @stale_minutes)
+                      stale_minutes: stale_minutes || @stale_minutes, ttl: ttl || @ttl)
         end
 
         # Read fresh from the environment on every call, so it follows

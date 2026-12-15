@@ -189,6 +189,17 @@ RSpec.describe Agent::Lock::Manager, type: :checkout do
       end
     end
 
+    # #82: acquire took a second lock beside the orphan, and a resume after
+    # it left one agent holding two locks on one file.
+    it "is reported to an acquire in another case, naming the lock it is under" do
+      result = rey.acquire("docs/readme.md")
+
+      aggregate_failures do
+        expect([result.status, result.record.scope]).to eq([:interrupted, "docs/README.md"])
+        expect(rey.list.records.size).to eq(1)
+      end
+    end
+
     it "is a claim again once resumed, in either case" do
       rey.resume("docs/readme.md")
 

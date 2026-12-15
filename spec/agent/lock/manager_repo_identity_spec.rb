@@ -144,7 +144,7 @@ RSpec.describe Agent::Lock::Manager, type: :checkout do
     Agent::Lock::Record.build(
       scope: Agent::Lock::Scope.parse("lib/**", tree: planted_tree), tree: planted_tree,
       identity: Agent::Lock::Identity.new(env: { "AGENT_ID" => "agent-elsewhere" }), intent: "elsewhere"
-    ).with(id: "lib-elsewhere", host: "another-machine", **changes)
+    ).with(id: "lib-elsewhere", **another_node, **changes)
   end
 
   # @param manager [Agent::Lock::Manager]
@@ -409,7 +409,7 @@ RSpec.describe Agent::Lock::Manager, type: :checkout do
       planted = Agent::Lock::Record.build(
         scope: Agent::Lock::Scope.parse("lib/**", tree: Agent::Lock::Tree.for(one)), tree: Agent::Lock::Tree.for(one),
         identity: Agent::Lock::Identity.new(env: { "AGENT_ID" => "agent-gone" }), intent: "elsewhere"
-      ).with(host: "another-machine", frozen_paths: ["lib/a.rb"], created_at: "2000-01-01T00:00:00Z")
+      ).with(**another_node, frozen_paths: ["lib/a.rb"], created_at: "2000-01-01T00:00:00Z")
       mine.store.create(planted)
 
       reaped = mine.reap

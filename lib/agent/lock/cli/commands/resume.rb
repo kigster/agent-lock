@@ -15,11 +15,12 @@ module Agent
           desc "Take back work a crash or reboot interrupted, notes and all"
 
           argument :scope, required: true, desc: "The scope of the interrupted lock"
+          ttl_option
 
           example ["'db/**'"]
 
           # @param scope [String]
-          # @param options [Hash] `:dir`, `:locking_strategy`, `:redis_url`
+          # @param options [Hash] `:dir`, `:locking_strategy`, `:redis_url`, `:ttl`
           # @return [Manager::Result] :resumed, :not_found, :held or :interrupted
           def call(scope:, **options)
             manager = manager(options)

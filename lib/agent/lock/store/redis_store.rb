@@ -2,6 +2,7 @@
 
 require_relative "../error"
 require_relative "../record"
+require_relative "../ttl"
 
 require "redis"
 require "digest"
@@ -19,10 +20,11 @@ module Agent
       # pleasant, which is that you can `cat` a lock, so the value stored is the
       # same markdown document either way.
       #
-      # The TTL is opt-in: AGENT_LOCK_TTL_SECONDS defaults to 0, and by default
-      # nothing expires. When it is set, {#create} starts it and nothing pushes
-      # it back: {#update} writes with `keepttl`, so a `note` counts as a touch
-      # for the stale window and still leaves the expiry where it was.
+      # Every key expires when its lock does: {#create} and {#update} set the
+      # key's TTL to what is left of the lock's own limit (see Record#ttl and
+      # {Ttl}), so a touch that starts the lock's clock over pushes the key's
+      # expiry back with it, and a lock nobody touches disappears from Redis
+      # even if no `alock` process ever runs again.
       #
       # Picked with AGENT_LOCK_BACKEND=redis, or by default when one answers on
       # REDIS_URL, or failing that on the local default. See Store's moduledoc
@@ -160,18 +162,28 @@ module Agent
         # @return [Boolean]
         # rubocop:disable-next Naming/PredicateMethod
         def create(record)
-          args = { nx: true }
-          args[:ex] = ttl_seconds if ttl_seconds.positive?
-          !!client.set(key_for(record.id, record.lock_key), record.to_markdown, **args)
+          !!client.set(key_for(record.id, record.lock_key), record.to_markdown, nx: true, ex: expiry(record))
         end
 
         # @param record [Record]
         # @return [void]
-        def update(record) = client.set(key_for(record.id, record.lock_key), record.to_markdown, keepttl: true)
+        def update(record) = client.set(key_for(record.id, record.lock_key), record.to_markdown, ex: expiry(record))
 
+        # By the key the record was read from when it was read from Redis,
+        # which for a lock another version of this gem wrote, or another
+        # repository's, is the only key that names it.
+        #
         # @param record [Record]
         # @return [void]
-        def delete(record) = client.del(key_for(record.id, record.lock_key))
+        def delete(record) = client.del(record.key || key_for(record.id, record.lock_key))
+
+        # Every lock in this Redis the identity holds, in every repository
+        # and under every key format this gem has written: see
+        # {RedisIndex#held_by}. What `release-all` releases.
+        #
+        # @param identity [Identity]
+        # @return [Array<Record>] each with the key it was read from
+        def held_anywhere(identity) = RedisIndex.new(client).held_by(identity)
 
         # The branch the id was taken on decides the key, not the branch this
         # checkout is on now. A session that switched branches after claiming
@@ -275,8 +287,9 @@ module Agent
           timeout
         end
 
-        # @return [Integer] AGENT_LOCK_TTL_SECONDS; 0 means no expiry
-        def ttl_seconds = Integer(ENV.fetch("AGENT_LOCK_TTL_SECONDS", 0))
+        # @param record [Record]
+        # @return [Integer] seconds until the lock lapses, at least 1
+        def expiry(record) = record.seconds_left(Ttl::DEFAULT)
 
         # @param text [String, nil] the stored lock document
         # @param key [String, nil] its Redis key, whose last segment is the id
@@ -284,7 +297,7 @@ module Agent
         def parse(text, key)
           return nil if text.nil?
 
-          record = Record.parse(text)
+          record = Record.parse(text, key: key)
           record && key ? record.with(id: key.split(":").last) : record
         end
 
