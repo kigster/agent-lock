@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require_relative "error"
+require_relative "platform"
 
 module Agent
   module Lock
@@ -64,7 +65,7 @@ module Agent
         # @return [Scope]
         # @raise [Invalid] when the scope is empty, or resolves outside the tree
         def parse(path, tree:)
-          text = path.to_s.strip
+          text = Platform.current.portable(path.to_s.strip)
           raise Invalid, EMPTY if text.empty?
           return new(ALL) if WHOLE_TREE.include?(text)
 

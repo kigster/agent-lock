@@ -30,6 +30,10 @@ module Agent
 
         # @return [nil] cannot tell
         def machine = nil
+
+        # @param path [String]
+        # @return [String] as typed
+        def portable(path) = path
       end
     end
   end

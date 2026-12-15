@@ -51,6 +51,9 @@ Gem::Specification.new do |spec|
   spec.add_dependency "dry-cli-autocomplete", "~> 0.6"
   spec.add_dependency "dry-cli-help", "~> 0.6"
   spec.add_dependency "dry-cli-ui", "~> 0.7"
+  # Win32 calls on Windows. A bundled gem since Ruby 4.0, not a default
+  # one, so Bundler loads it only when it is declared.
+  spec.add_dependency "fiddle", "~> 1.1"
   spec.add_dependency "pastel", "~> 0.8"
   spec.add_dependency "redis", "~> 5.0"
 end

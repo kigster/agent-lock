@@ -73,6 +73,10 @@ module Agent
         #   when it cannot be read
         def machine = nil
 
+        # @param path [String] a path or glob as typed
+        # @return [String] the same: a backslash is a glob escape here, not a separator
+        def portable(path) = path
+
         private
 
         # Nothing printed means the process is gone only when this `ps`

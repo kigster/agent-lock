@@ -25,6 +25,7 @@ Every lock now expires: four hours after its holder last touched it, on every ma
 - `--ttl DURATION` on `acquire`, `resume` and `renew`, and `ttl:` on the facade and every lock method: seconds, or a count with `s`, `m`, `h` or `d` (`90m`, `4h`) ([#83]). Settled in this order: the flag, `AGENT_LOCK_TTL_SECONDS`, `agent_lock.ttl` in the checkout's `.openlanes.yml`, then four hours.
 - `alock break --branch NAME` and `break_lock(branch:)`, `alock release --branch NAME` and `release(branch:)`: pick the lock when several branches hold the path ([#85]). The hint lists each with the command that was asked, and a lock taken on a detached HEAD with `--dir` and the checkout that took it, or, when that checkout is not on this machine, with the time it lapses.
 - `alock release-all -n` (`--dry-run`) and `release_all(dry_run: true)`: print what would be released, grouped by repository and key format ([#86]).
+- **Windows** ([#90]). `Agent::Lock::Platform::Windows` asks Win32 through fiddle: a Toolhelp snapshot for a process's name and parent, `GetProcessTimes` for its start time, `MachineGuid` from the registry for `machine`, and the boot time for `boot_session`. `cmd.exe`, `powershell.exe` and `pwsh.exe` are shells, and so are `bash.exe` and the other POSIX shells as Git Bash names them. A scope typed with backslashes (`lib\billing\**`) or a drive letter is read like any other path. Anything Win32 will not answer is "cannot tell", which leaves the lock to its time limit. `fiddle` is now a dependency, since Ruby 4.0 ships it as a bundled gem rather than a default one. `--enforce` stays macOS-only, and says so.
 - `Agent::Lock::Platform`: every question asked of the operating system (process name, parent, start time, the node identity, which names are shells) behind one interface, chosen once by platform: `Darwin` and `Linux` share `ps`, and any other platform gets `Unknown`, which can tell nothing ([#89]). A new platform is a new implementation.
 
 ### Changed
@@ -257,6 +258,7 @@ First release.
 [#87]: https://github.com/kigster/agent-lock/issues/87
 [#88]: https://github.com/kigster/agent-lock/issues/88
 [#89]: https://github.com/kigster/agent-lock/issues/89
+[#90]: https://github.com/kigster/agent-lock/issues/90
 [2.1.0]: https://github.com/kigster/agent-lock/compare/v2.0.1...v2.1.0
 [3.0.0]: https://github.com/kigster/agent-lock/compare/v2.1.0...v3.0.0
 [3.1.0]: https://github.com/kigster/agent-lock/compare/v3.0.0...v3.1.0

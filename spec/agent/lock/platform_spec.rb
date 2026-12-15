@@ -11,9 +11,11 @@ RSpec.describe Agent::Lock::Platform do
 
   describe ".detect" do
     it "chooses by RUBY_PLATFORM, and knows nothing of anything else" do
-      found = %w[arm64-darwin25 x86_64-linux x64-mingw-ucrt].map { described_class.detect(it).class }
+      names = %w[arm64-darwin25 x86_64-linux x64-mingw-ucrt x86_64-freebsd14]
+      found = names.map { described_class.detect(it).class }
 
-      expect(found).to eq([described_class::Darwin, described_class::Linux, described_class::Unknown])
+      expect(found).to eq([described_class::Darwin, described_class::Linux, described_class::Windows,
+                           described_class::Unknown])
     end
   end
 

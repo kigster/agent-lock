@@ -23,6 +23,10 @@ SimpleCov.start do
 
   enable_coverage :branch
 
+  # The fiddle calls into Win32 run only on Windows, and are counted only
+  # there, by the `windows` CI job.
+  skip "lib/agent/lock/platform/windows/api.rb" unless Gem.win_platform?
+
   self.formatters = [
     SimpleCov::Formatter::HTMLFormatter,
     Coverage::Badge::Formatter
