@@ -2,6 +2,7 @@
 
 require "digest"
 require "socket"
+require_relative "error"
 require_relative "scope"
 
 module Agent
@@ -46,7 +47,10 @@ module Agent
       attr_reader :root
 
       # @param dir [String] anywhere inside the tree
+      # @raise [Error] when `dir` is not a directory that exists
       def initialize(dir = Dir.pwd)
+        raise Error, "no such directory: #{dir}" unless File.directory?(dir)
+
         @dir = File.realpath(dir)
         @root = git("rev-parse", "--show-toplevel") || @dir
         @root = File.realpath(@root)
