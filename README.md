@@ -175,7 +175,8 @@ There are four ways to get a locker, and each is an instance of the class `Agent
 | `agent_id:`      | the session's id  | The holder a call signs as, when the call names none                                                   |
 | `parent_id:`     | inferred          | That holder's parent. `false` means it has none                                                        |
 | `dir:`           | `Dir.pwd`         | The checkout whose locks a call reads, when the call names none                                        |
-| `stale_minutes:` | `120`             | When a quiet lock counts as stale                                                                      |
+| `stale_minutes:` | `120`             | When a quiet lock is tagged stale, for display only                                                    |
+| `ttl:`           | resolved          | Every lock's time limit, `14400` or `"4h"`; see [Every lock expires](#every-lock-expires)               |
 
 A list that is only `redis` raises `Agent::Lock::RedisUnavailableError` (a `RuntimeError`) at construction when that URL does not answer.
 
@@ -247,10 +248,8 @@ A facade ties each lock's liveness to its own Ruby process (`holder: :process`, 
 A host that restarts while its work goes on names its session instead. `session_name:` (a plan id, a job id: letters, digits and `. _ : @ / + -`) is used as given in place of `CLAUDE_SESSION_ID` and the fingerprint. It signs the facade's locks unless the call passes `agent_id:` or `AGENT_ID` is set, and then it is that holder's inferred parent. A lock taken under a session name is tied to no process, the named agents' locks included:
 
 - It survives any number of restarts, and a restarted host that gives the same name finds it its own.
-- It lapses when untouched for the stale window of whoever looks at it: a plain `alock list` clears one that has been quiet for 120 minutes, whatever `stale_minutes:` its holder passed. `note` is the only heartbeat, so a long silent job should write one now and then.
-- A lapsed lock with notes becomes interrupted work, for its own holder too: `resume` takes it back. One without notes is simply free again.
-- On Redis, `AGENT_LOCK_TTL_SECONDS` still expires it outright, notes and all.
-- Release it when the work is done; nothing else will until the window passes.
+- It expires at its time limit after the last touch, like every lock, notes and all. `renew` and `note` are the heartbeat, so a long job calls `renew` now and then.
+- Release it when the work is done; nothing else will until the limit passes.
 
 `holder:` is for a facade that names no session: `Facade.new` raises `ArgumentError` given both, and a `session_name:` passed to one call overrides the facade's `holder:` for that call.
 
@@ -262,7 +261,7 @@ locks.acquire("lib/billing/a.rb", agent_id: "luke-backend")  # its parent is pla
 
 #### Method reference
 
-Every lock method takes `dir:`, `agent_id:`, `parent_id:`, `stale_minutes:` and `session_name:`, overriding the facade's defaults for that call; any other keyword raises `ArgumentError`, through `#async` too. `check`, `list`, `mine`, `release`, `release_all`, `resume`, `whoami`, `skills_path`, `skills_install` and `version` take the same arguments as the command. `show_repos` and `show_repo` read Redis only (`redis_url:` names which one) and return the rows the CLI prints. `break` is `break_lock` (it returns the result; the command succeeded). `acquire` takes `enforce:` and `allow_wide:`. `skills_install` takes `into:`, `agent:` (the `--for` flag) and `overwrite:`. `whoami` returns the `Identity` the lock would be signed with.
+Every lock method takes `dir:`, `agent_id:`, `parent_id:`, `stale_minutes:`, `session_name:` and `ttl:`, overriding the facade's defaults for that call; any other keyword raises `ArgumentError`, through `#async` too. `check`, `list`, `mine`, `release`, `release_all`, `resume`, `whoami`, `skills_path`, `skills_install` and `version` take the same arguments as the command. `show_repos` and `show_repo` read Redis only (`redis_url:` names which one) and return the rows the CLI prints. `break` is `break_lock` (it returns the result; the command succeeded), and takes `branch:`. `renew(scope = nil)` starts the clock over on one lock or on all of yours. `release_all` takes `dry_run:`. `acquire` takes `enforce:` and `allow_wide:`. `skills_install` takes `into:`, `agent:` (the `--for` flag) and `overwrite:`. `whoami` returns the `Identity` the lock would be signed with.
 
 ## A Ruby dispatcher and its `alock` agents
 
@@ -279,7 +278,7 @@ flowchart TB
     ENV --> A1["Agent luke-backend<br/>alock acquire lib/billing/tax.rb"]
     ENV --> A2["Agent rey-frontend<br/>alock acquire app/views/**"]
 
-    FACADE -->|"claims the plan's area"| STORE[("Redis<br/>alock-v4-&lt;owner&gt;/&lt;repo&gt;")]
+    FACADE -->|"claims the plan's area"| STORE[("Redis<br/>alock-v5-&lt;owner&gt;/&lt;repo&gt;")]
     A1 -->|"claims its files inside it"| STORE
     A2 -->|"claims its files inside it"| STORE
 ```
@@ -404,9 +403,10 @@ sequenceDiagram
 | The agent runs `alock release-all` | Stays | Released |
 | The dispatcher calls `release(scope)` | That one is released | Stays, even inside the released scope |
 | The dispatcher calls `release_all` | Released | Released too: they are its children |
-| The agent's process exits without releasing | Stays | Reaped by the next command on that machine; with notes it becomes interrupted work |
+| The agent's process exits without releasing | Stays | Reaped by the next command on that node; with notes it becomes interrupted work |
+| Nobody touches a lock for its time limit | Expires | Expires, notes and all |
 | The dispatcher's process exits or crashes | Reaped the same way; `resume` takes back one that had notes | Stays until the agent releases it or exits |
-| Either holder is on another machine and goes quiet | Trusted until untouched for `AGENT_LOCK_STALE_MINUTES` | The same |
+| Either holder is on another machine and goes quiet | Trusted until its time limit runs out | The same |
 | Redis stops answering | `RedisUnavailableError`; nothing is claimed | `alock` exits 2; nothing is claimed, and nothing falls back to disk |
 
 A lock taken with `alock` is tied to the first ancestor of the command that is not a shell, which for a launched agent is its own `claude` or `codex` process. That is why an agent's locks end with the agent and not with each command.
@@ -525,7 +525,21 @@ A holder that is nobody's child says so with `AGENT_PARENT_ID` set and empty (`A
 
 ### A crash does not strand the tree
 
-A lock is cleared when its holder is provably gone: the process that signed it has exited on this machine. A holder on another machine cannot be checked, so its lock is trusted until nobody has touched it for `AGENT_LOCK_STALE_MINUTES` (120 by default). Every `note` counts as a touch. What happens next depends on whether anything was written down:
+A lock ends early when its holder is provably gone, judged by the node it ran on rather than its host name. Every lock records `machine` and `boot_session`:
+
+- **The same boot session as the reader:** the pid is asked. A holder that has exited is gone.
+- **The same machine, another boot session:** the machine rebooted since, so the holder is gone.
+- **Anything else** (another machine, a container in another pid namespace, a value either side cannot read, a lock an older gem wrote): nothing is known, and only the time limit ends the lock. A value nobody could read never counts as "gone".
+
+| Platform | `machine` | `boot_session` |
+| :------- | :-------- | :------------- |
+| Linux | `/etc/machine-id` (else `/var/lib/dbus/machine-id`) with the pid namespace | `/proc/sys/kernel/random/boot_id` with the pid namespace |
+| macOS | `IOPlatformUUID` from `ioreg` | `sysctl -n kern.bootsessionuuid` |
+| Anything else | none | none |
+
+Every operating-system question goes through `Agent::Lock::Platform`, one implementation per platform, so another platform is a new class. `host` stays in the record for people to read. Neither value goes into the lock key.
+
+When a holder dies inside its limit, what happens next depends on whether anything was written down:
 
 | The lock has | What happens to it                               |
 | :----------- | :----------------------------------------------- |
@@ -542,7 +556,31 @@ INTERRUPTED WORK on workflow/**, left by luke-backend
 > [!WARNING]
 > An orphan blocks nobody, but `acquire` will not silently overwrite one, because the notes inside it may be the only record of half-finished work. Choose `resume` or `break`.
 
-A lock whose holder is alive on this machine is never cleared, no matter how old it is. (Two kinds of lock have no process here to ask, and lapse once untouched for the stale window instead: one held on another machine, and one that names no process, such as a lock taken under a `session_name:`. See the Ruby API section.) An agent may legitimately work on one scope for hours, and deleting its lock underneath it would hand its files to the next agent while it is still writing them. Past the stale window `list` marks the row `stale`, and `check` and `mine` tag it `STALE`. Taking it is a `break` that somebody announces first.
+An orphan lives one more time limit from the moment it was orphaned, then goes like any other lapsed lock.
+
+### Every lock expires
+
+A lock ends at its time limit after its holder last touched it, on every machine and in both stores, whether or not the holder is still running. A live holder never extends it; a dead one can only end it sooner. Three things are a touch, and each starts the clock over:
+
+- acquiring a scope you already hold (`ALREADY YOURS`),
+- `alock note`,
+- `alock renew [scope]`, which renews one lock, or every lock you signed in this repository when no scope is given. A sub-agent's locks are its own to renew.
+
+The limit is settled in this order: `--ttl` on `acquire`, `resume` or `renew` (`ttl:` from Ruby), then `AGENT_LOCK_TTL_SECONDS`, then `agent_lock.ttl` in the checkout's `.openlanes.yml`, then 4 hours. A duration is seconds (`14400`) or a count with `s`, `m`, `h` or `d` (`90m`, `4h`). The minimum is one minute; `0`, `none` and anything shorter are refused, because a lock that never expires strands the tree when its holder is lost on another machine.
+
+```yaml
+# .openlanes.yml
+agent_lock:
+  ttl: 8h
+```
+
+A lock past its limit is deleted, notes and all. On Redis its key carries what is left of the limit as its own expiry, refreshed on every touch, so it disappears even if no `alock` ever runs again. An agent that works on one scope for longer than the limit runs `alock renew` now and then.
+
+`AGENT_LOCK_STALE_MINUTES` (120) only decides when a quiet lock is tagged: past it `list` marks the row `stale`, and `check` and `mine` tag it `STALE`. Taking a stale lock early is a `break` that somebody announces first.
+
+### Breaking or releasing a lock on another branch
+
+When this branch has no lock on the path, `break` breaks the lock on it that `list` shows on another branch of the repository (a worktree removed since, say), and prints that lock's branch and host. When several branches hold the path it breaks nothing, lists them, and asks for one: `alock break 'lib/**' --branch feature-x`. `release` does the same, but only for a lock of your own.
 
 `alock list` prints this repository only. The columns are the namespace, the holder, the scope, the status (`active`, `stale`, `interrupted`), and how long the lock has been held. Progress notes stay out of that table unless you pass `--notes`, which prints them on the row underneath. The namespace is the Redis label either way. When the locks are in the file store, the line above the table says so: `show repos` and `show repo` read Redis and will not list them.
 
@@ -551,9 +589,9 @@ $ alock list
 ┌────────────────────────────┬──────────────┬─────────┬─────────────┬────────┐
 │ Namespace                  │ Holder       │ Scope   │ Status      │ Held   │
 ├────────────────────────────┼──────────────┼─────────┼─────────────┼────────┤
-│ alock-v4-kigster/shop      │ orchestrator │ app/**  │ active      │ 2m 10s │
-│ alock-v4-kigster/shop      │ slow-agent   │ docs/** │ stale       │ 3h 01m │
-│ alock-v4-kigster/shop      │ crashed      │ db/**   │ interrupted │ 12m    │
+│ alock-v5-kigster/shop      │ orchestrator │ app/**  │ active      │ 2m 10s │
+│ alock-v5-kigster/shop      │ slow-agent   │ docs/** │ stale       │ 3h 01m │
+│ alock-v5-kigster/shop      │ crashed      │ db/**   │ interrupted │ 12m    │
 └────────────────────────────┴──────────────┴─────────┴─────────────┴────────┘
 ```
 
@@ -570,12 +608,13 @@ $ alock list
 | `check <scope>`            | Say who holds a path                                    | another agent holds it                            |
 | `note <scope> <text>`      | Append a timestamped progress note to your lock         | you do not hold it                                |
 | `resume <scope>`           | Take back work a crash or reboot interrupted            | there is nothing to resume, or it was re-claimed  |
-| `break <scope>`            | Take a lock from its holder, even a live one            | nothing is locked there                           |
+| `break <scope>`            | Take a lock from its holder, even a live one; `--branch` picks one when several branches hold it | nothing is locked there, or several branches hold it |
+| `renew [scope]`            | Start the clock over on one of your locks, or all of them | it is not yours, or nothing is locked there       |
 | `list` (`ls`)              | Every lock in this repository, live and interrupted     | never                                             |
 | `show repos`               | Redis: repositories, lock counts, and the memory used   | never (exit 2 when Redis does not answer)         |
 | `show repo [owner/name]`   | Redis: that repository's locks, and how to break one (`host/owner/name` off GitHub), with the name in any case. Without a name, the origin remote of the checkout you are in | never (exit 2 when Redis does not answer)         |
 | `mine`                     | Locks held by this session and its sub-agents           | never                                             |
-| `release-all`              | Release all of those                                    | never                                             |
+| `release-all`              | Release all of those; on Redis in every repository and every key format, `-n` to preview | never                                             |
 | `switch-backend <store>`   | Bind this checkout to `redis` or `filesystem`           | the old store still holds this checkout's locks   |
 | `whoami`                   | The id your locks would carry, its parent, their source | never                                             |
 | `skills install`           | Copy the bundled skill into a skills directory          | a different copy, or a symlink, is there          |
@@ -618,10 +657,10 @@ Names every command and flag `alock` currently knows, since the script is genera
 | `AGENT_ID`                 | fingerprint                             | Name this session yourself                                               |
 | `AGENT_PARENT_ID`          | the fingerprint, when `AGENT_ID` is set | The session that spawned this one. Set and empty: no parent              |
 | `AGENT_LOCK_DIR`           | `.git/agent-locks`                      | Keep locks somewhere else: an absolute path or `~` is used as given, a relative path is read from the root of the checkout, and an empty value counts as unset |
-| `AGENT_LOCK_STALE_MINUTES` | `120`                                   | When a lock is tagged `STALE`, and when one from another machine, or with no process, expires |
+| `AGENT_LOCK_STALE_MINUTES` | `120`                                   | When a quiet lock is tagged `STALE`. Display only: the time limit expires it |
 | `AGENT_LOCK_MUTEX_TIMEOUT` | `15`                                    | Seconds a claim waits for the store's mutex before giving up with exit 2 |
 | `AGENT_LOCK_BACKEND`       | `redis` if one answers, else `file`     | `file` (or `filesystem`) or `redis`; any other name exits 2 and claims nothing, and an empty value is unset |
-| `AGENT_LOCK_TTL_SECONDS`   | `0`                                     | Redis expiry. `0` means no TTL                                           |
+| `AGENT_LOCK_TTL_SECONDS`   | `14400` (4h)                            | Every lock's time limit after its last touch, in both stores: seconds or `90m`, `4h`. At least `1m`; `0` is refused. `--ttl` wins over it, and it wins over `agent_lock.ttl` in `.openlanes.yml` |
 | `REDIS_URL`                | unset                                   | A shared Redis, tried before `redis://127.0.0.1:6379/0`                  |
 | `AGENT_LOCK_REDIS_URL`     | unset                                   | The one Redis to use, with no fallback: `--redis-url` for every call     |
 
@@ -629,7 +668,7 @@ Names every command and flag `alock` currently knows, since the script is genera
 
 ## Backends
 
-Redis stores the same documents as the file store, and buys two things a filesystem cannot: its mutex holds across machines, and a TTL (`AGENT_LOCK_TTL_SECONDS`, off by default) expires an abandoned lock without anybody having to reason about liveness. A tree defaults to Redis when one answers, and falls back to the file store, which needs nothing installed, when none does.
+Redis stores the same documents as the file store, and buys two things a filesystem cannot: its mutex holds across machines, and each key expires with its lock, so an abandoned lock disappears without any `alock` process running. A tree defaults to Redis when one answers, and falls back to the file store, which needs nothing installed, when none does.
 
 Anything that can write to a shared Redis can write a lock record, so `alock` treats every field it prints as untrusted. Control characters, C1 characters and bidi overrides in a scope, agent ID, intent or note print as visible escapes (`\x1b[2J`, `\u{202e}`) rather than reaching the terminal, and a scope inside a suggested `alock break` or `alock resume` line is shell-quoted, so it pastes as one argument. The Ruby facade's `Refused` messages are escaped the same way, through `Agent::Lock::Text.printable`. The record itself is left as it was written.
 
@@ -714,9 +753,9 @@ Before 3.1.0 a lock was named after the checkout's absolute path. A shared Redis
 | A distributed lock needs                 | How `agent-lock` provides it                                                                                                                                                                                                                                                  |
 | :--------------------------------------- | :---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | One name for the resource on every host  | A lock's id comes from the repository, branch and scope, which every clone computes the same way. Nothing local, such as a path or a username, goes into it                                                                                                                   |
-| One store that every host reads          | Every checkout of a repository reads and writes `[alock-v<major>-<owner>/<repo>]-<sha256>:<id>`. For `github.com/kigster/laser-cutter` on gem 4.x the label is `[alock-v4-kigster/laser-cutter]`. The SHA-256 is of `repository@branch`, so every worktree on that branch, on any machine, computes the same key. A detached HEAD has no branch, and its hash is of `host:worktree-path`. `alock list` scans every branch under the label. |
+| One store that every host reads          | Every checkout of a repository reads and writes `[alock-v<major>-<owner>/<repo>]-<sha256>:<id>`. For `github.com/kigster/laser-cutter` on gem 5.x the label is `[alock-v5-kigster/laser-cutter]`. The SHA-256 is of `repository@branch`, so every worktree on that branch, on any machine, computes the same key. A detached HEAD has no branch, and its hash is of `host:worktree-path`. `alock list` scans every branch under the label. |
 | Mutual exclusion across hosts            | The conflict check and the write run under `[alock-v<major>-<owner>/<repo>]-mutex`, one mutex for the repository, taken with `SET NX PX` and a random token and released by compare-and-delete. The lock itself is written with `SET NX`, so two hosts after the same id cannot both create it |
-| Recovery from a holder that disappears   | A crashed holder's mutex lease runs out within 10 seconds. A pid on another host cannot be checked, so that host's lock expires once nobody has touched it for `AGENT_LOCK_STALE_MINUTES`, and every `note` counts as a touch. `AGENT_LOCK_TTL_SECONDS` adds a hard Redis TTL |
+| Recovery from a holder that disappears   | A crashed holder's mutex lease runs out within 10 seconds. Every lock expires at its time limit after the last touch (4h by default), and its Redis key carries the same expiry. A pid on another node cannot be checked, so the limit is all that ends its lock |
 | A boundary on what counts as a collision | Locks collide only on the same branch. Worktrees on their own branches stay independent, which is what a worktree is for                                                                                                                                                      |
 
 Where the guarantees stop:
@@ -727,7 +766,7 @@ Where the guarantees stop:
 - **The mutex lease is not renewed.** A critical section that outlives its 10-second lease fails with an error rather than continuing unprotected, so a slow claim costs a retry, not a double grant.
 
 > [!IMPORTANT]
-> The Redis key is `[alock-v<major>-<owner>/<repo>]-<sha256 of the branch>`. Locks written under the older `agent-lock:<digest>` prefix are not read and not reaped. Release them before upgrading. With `AGENT_LOCK_TTL_SECONDS` left at `0` they stay in Redis until deleted by hand. They block nobody. The file store is not affected. Its records stay in `.git/agent-locks`. Every release of a major shares the prefix, so hosts on `4.0` and `4.1` still exclude each other. A new major (`v5` after `v4`) starts another one, and leaves the previous major's keys the same way.
+> The Redis key is `[alock-v<major>-<owner>/<repo>]-<sha256 of the branch>`. Locks written under the older `agent-lock:<digest>` prefix, or under an earlier major's label, are not read and not reaped, and block nobody. `alock release-all` still gives back the caller's own, in every repository on that Redis; anything else stays until deleted by hand. The file store is not affected. Its records stay in `.git/agent-locks`. Every release of a major shares the prefix, so hosts on `5.0` and `5.1` still exclude each other. A new major (`v6` after `v5`) starts another one, and leaves the previous major's keys the same way.
 
 Either way, every claim checks for conflicts and writes its lock while holding one mutex for the whole repository. Refusing an atomic write of an identical scope is not enough on its own: `lib/**` and `lib/cli.rb` are different keys, and two agents claiming them at the same moment would both find the store empty and both win. The file store takes an exclusive `flock` on `.mutex` beside the locks. Redis takes `[alock-v<major>-<owner>/<repo>]-mutex` with `SET NX PX` and a random token, and gives it back with a compare-and-delete script, so a process whose lease ran out cannot release somebody else's.
 
