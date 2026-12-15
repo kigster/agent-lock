@@ -52,6 +52,27 @@ jobs:
           AGENT_LOCK_TEST_BACKEND: ${{ matrix.backend }}
         run: bundle exec rspec
 
+  # The file store and the platform layer on Windows. GitHub's Windows
+  # runners cannot run the Redis service container, so the Redis store is
+  # checked on Linux only. Examples tagged `posix: true` need a POSIX tool
+  # (ps, chflags, a symlink without privileges) and are skipped here.
+  windows:
+    runs-on: windows-latest
+    name: Ruby 4.0 on Windows, file backend
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Set up Ruby
+        uses: ruby/setup-ruby@v1
+        with:
+          ruby-version: '4.0'
+          bundler-cache: true
+      - name: Run the specs against the file backend
+        env:
+          AGENT_LOCK_TEST_BACKEND: file
+        run: bundle exec rspec --tag "~posix"
+
   lint:
     runs-on: ubuntu-latest
     name: Rubocop
