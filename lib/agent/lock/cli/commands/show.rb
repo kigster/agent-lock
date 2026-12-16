@@ -55,21 +55,23 @@ module Agent
           # @param slug [String, nil] the repository asked for, nil for every repository
           # @return [void]
           def table(rows, header:, empty:, slug: nil)
-            return say(empty_notice(empty, slug)) if rows.empty?
-
-            ui.table(rows, header: header)
+            rows.empty? ? say(empty) : ui.table(rows, header: header)
+            note_file_store(slug)
           end
 
-          # `list` prints a namespace for a file-store lock too, and that reads
-          # as a Redis key. When Redis has nothing, say where this checkout's
-          # locks actually are.
+          # A named Redis read from a checkout bound to the file store holds
+          # none of that checkout's locks, and `list` prints a namespace for a
+          # file-store lock too, which reads as a Redis key. So the note is
+          # printed with rows as well as without: a table of a clone's locks,
+          # with nothing said, read as the whole picture while this
+          # checkout's agents held locks in the file store. On STDERR, so the
+          # table stays pipeable.
           #
-          # @param sentence [String]
           # @param slug [String, nil]
-          # @return [String]
-          def empty_notice(sentence, slug)
+          # @return [void]
+          def note_file_store(slug)
             hint = file_store_hint(slug)
-            hint ? "#{sentence} #{hint}" : sentence
+            warn_(hint) if hint
           end
 
           # Nil whenever the marker cannot be read: a hint must not turn an

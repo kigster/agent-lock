@@ -174,22 +174,48 @@ RSpec.describe Agent::Lock::CLI::Commands::Show do
       agent_lock("acquire workflow 'cutting'")
     end
 
-    it "says so when Redis holds no repository at all" do
+    it "says so on STDERR when Redis holds no repository at all" do
       command = agent_lock("show repos -u #{url}")
 
       aggregate_failures do
         expect(command).to have_exit_status(0)
-        expect(command.stdout).to include("No locks in Redis.")
-        expect(command.stdout).to include("file store")
+        expect(command.stdout.strip).to eq("No locks in Redis.")
+        expect(command.stderr).to include("This checkout's locks are in the file store.")
       end
     end
 
     it "says so when Redis holds nothing for this checkout's repository" do
-      expect(agent_lock("show repo -u #{url}").stdout).to include("file store")
+      expect(agent_lock("show repo -u #{url}").stderr).to include("file store")
+    end
+
+    # A clone bound to Redis holds a lock on the same repository: the
+    # table has a row, and the note still says where this checkout's are.
+    it "says so beside a table that has rows, keeping the table alone on STDOUT" do
+      Dir.mktmpdir("clone") do |clone|
+        system("git", "init", "-q", "-b", "main", clone, out: File::NULL, err: File::NULL)
+        system("git", "-C", clone, "remote", "add", "origin", "git@github.com:kigster/laser-cutter.git",
+               out: File::NULL, err: File::NULL)
+        tree = Agent::Lock::Tree.for(clone)
+        identity = Agent::Lock::Identity.new(env: { "AGENT_ID" => "clone-agent" })
+        Agent::Lock::Store::RedisStore.at(tree, url).create(
+          Agent::Lock::Record.build(scope: Agent::Lock::Scope.parse(".", tree: tree), tree: tree,
+                                    identity: identity, intent: "in the clone")
+        )
+      end
+
+      command = agent_lock("show repo -u #{url}")
+
+      aggregate_failures do
+        expect(command.stdout).to include("clone-agent")
+        expect(command.stdout).not_to include("file store")
+        expect(command.stderr).to include("This checkout's locks are in the file store.")
+      end
     end
 
     it "says nothing of it for another repository" do
-      expect(agent_lock("show repo kigster/other -u #{url}").stdout).not_to include("file store")
+      command = agent_lock("show repo kigster/other -u #{url}")
+
+      expect(command.stdout + command.stderr).not_to include("file store")
     end
 
     it "refuses, with no Redis named, and names the command that lists them" do
