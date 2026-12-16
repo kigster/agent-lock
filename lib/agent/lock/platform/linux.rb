@@ -26,6 +26,10 @@ module Agent
         # @return [String, nil] the boot id with the pid namespace; nil when either cannot be read
         def boot_session = remember(:boot_session) { scoped(File.read(BOOT_ID)) }
 
+        # @return [String, nil] the boot id alone, the same in every pid
+        #   namespace on this kernel; nil when it cannot be read
+        def boot_id = remember(:boot_id) { File.read(BOOT_ID) }
+
         # @return [String, nil] the machine id with the pid namespace, hashed
         #   (see Posix#fingerprint); nil when either cannot be read
         def machine

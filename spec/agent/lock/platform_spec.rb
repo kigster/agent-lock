@@ -75,7 +75,7 @@ RSpec.describe Agent::Lock::Platform do
     end
 
     it "cannot tell the node" do
-      expect([platform.machine, platform.boot_session]).to eq([nil, nil])
+      expect([platform.machine, platform.boot_session, platform.boot_id]).to eq([nil, nil, nil])
     end
   end
 
@@ -90,7 +90,7 @@ RSpec.describe Agent::Lock::Platform do
       2.times { [platform.boot_session, platform.machine] }
 
       aggregate_failures do
-        expect([platform.boot_session, platform.machine]).to eq(["BOOT-1", hashed("HW-1")])
+        expect([platform.boot_session, platform.machine, platform.boot_id]).to eq(["BOOT-1", hashed("HW-1"), "BOOT-1"])
         expect(platform).to have_received(:run).twice
       end
     end
@@ -120,6 +120,19 @@ RSpec.describe Agent::Lock::Platform do
         .to eq(["boot-1/pid:[4026531836]", hashed("machine-1/pid:[4026531836]")])
     end
 
+    # Every namespace on one kernel reads the same boot id, which is what
+    # lets two containers sharing a checkout see that they do (Locality).
+    it "reads the boot id without the pid namespace, once" do
+      allow(File).to receive(:read).with(described_class::BOOT_ID).and_return("boot-1\n")
+
+      2.times { platform.boot_id }
+
+      aggregate_failures do
+        expect(platform.boot_id).to eq("boot-1")
+        expect(File).to have_received(:read).with(described_class::BOOT_ID).once
+      end
+    end
+
     it "falls back to the dbus machine id" do
       allow(File).to receive(:readable?).with("/etc/machine-id").and_return(false)
       allow(File).to receive(:readable?).with("/var/lib/dbus/machine-id").and_return(true)
@@ -144,7 +157,7 @@ RSpec.describe Agent::Lock::Platform do
       allow(File).to receive(:read).with(described_class::BOOT_ID).and_raise(Errno::ENOENT)
       allow(File).to receive(:readable?).with(anything).and_return(false)
 
-      expect([platform.boot_session, platform.machine]).to eq([nil, nil])
+      expect([platform.boot_session, platform.machine, platform.boot_id]).to eq([nil, nil, nil])
     end
   end
 
@@ -164,7 +177,8 @@ RSpec.describe Agent::Lock::Platform do
         %i[command parent_of started_at lineage].each do |question|
           expect { platform.public_send(question, Process.pid) }.to raise_error(Agent::Lock::Platform::Unanswerable)
         end
-        expect([platform.machine, platform.boot_session, platform.shell?("bash")]).to eq([nil, nil, true])
+        expect([platform.machine, platform.boot_session, platform.boot_id, platform.shell?("bash")])
+          .to eq([nil, nil, nil, true])
         expect(platform.contended_rename?).to be(false)
       end
     end

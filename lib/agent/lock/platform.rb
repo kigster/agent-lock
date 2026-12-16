@@ -17,7 +17,8 @@ module Agent
     #   ({Posix#parent_of}), its start time ({Posix#started_at}), and the
     #   walk up through its ancestors ({Posix#lineage});
     # - about this node: the process table that can be asked
-    #   ({Posix#boot_session}) and the machine ({Posix#machine});
+    #   ({Posix#boot_session}), the machine ({Posix#machine}) and the
+    #   kernel ({Posix#boot_id});
     # - which process names are shells ({Posix#shell?}).
     #
     # - how a typed path is spelled portably ({Posix#portable}).
