@@ -121,6 +121,13 @@ RSpec.describe Agent::Lock::Store::RedisIndex, type: :checkout do
     expect(described_class.alive(gone)).to eq("no")
   end
 
+  it "says no for a pid on this machine before a reboot, and unknown for a lock with no pid" do
+    planted = plant(checkout, "git@github.com:kigster/laser-cutter.git", "lib/**", "luke")
+    record = Agent::Lock::Store::RedisStore.new(planted, client: redis).all.first.with(boot_session: "an-earlier-boot")
+
+    expect([record, record.with(pid: nil)].map { described_class.alive(it) }).to eq(%w[no unknown])
+  end
+
   it "is what the facade returns" do
     plant(checkout, "git@github.com:kigster/laser-cutter.git", "docs/**", "rey")
     facade = Agent::Lock::Facade.new(strategies: %w[file])

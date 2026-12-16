@@ -180,6 +180,18 @@ RSpec.describe Agent::Lock::Manager, type: :checkout do
       expect(rey.reap.map(&:scope)).to eq(["workflow/**"])
     end
 
+    # A `session_name:` session is tied to no process, and is documented to
+    # survive any restart of the host until its time limit.
+    it "leaves a lock with no pid to its limit when this machine has booted again since" do
+      named = described_class.new(tree: tree, identity: Agent::Lock::Identity.new(session_name: "plan-007"))
+      taken = named.acquire("workflow/**").record
+      named.store.update(taken.with(boot_session: "an-earlier-boot"))
+      kept = rey.reap
+      travel(limit + 1)
+
+      expect([taken.pid, kept, rey.reap.map(&:scope)]).to eq([nil, [], ["workflow/**"]])
+    end
+
     it "leaves another machine's lock to its limit, live pid or dead" do
       luke.acquire("workflow/**")
       rewrite(luke) { |record| record.with(**another_node, pid: dead_pid) }

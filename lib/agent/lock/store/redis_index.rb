@@ -176,7 +176,7 @@ module Agent
         # @param record [Record]
         # @return [String] "yes", "no", or "unknown"
         def self.alive(record)
-          return "no" if record.node == :rebooted
+          return "no" if record.node == :rebooted && record.pid
           return "unknown" unless record.node == :same_boot && record.pid
 
           case ProcessInfo.alive?(record.pid, started_at: record.started_at, started: record.started)

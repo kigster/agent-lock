@@ -528,7 +528,7 @@ A holder that is nobody's child says so with `AGENT_PARENT_ID` set and empty (`A
 A lock ends early when its holder is provably gone, judged by the node it ran on rather than its host name. Every lock records `machine` and `boot_session`:
 
 - **The same boot session as the reader:** the pid is asked. A holder that has exited is gone.
-- **The same machine, another boot session:** the machine rebooted since, so the holder is gone.
+- **The same machine, another boot session:** the machine rebooted since, so the holder is gone. A lock with no pid (a `session_name:` session) is tied to no process, survives the reboot, and is left to its time limit.
 - **Anything else** (another machine, a container in another pid namespace, a value either side cannot read, a lock an older gem wrote): nothing is known, and only the time limit ends the lock. A value nobody could read never counts as "gone".
 
 | Platform | `machine` | `boot_session` |

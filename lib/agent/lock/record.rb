@@ -359,8 +359,10 @@ module Agent
 
       # Whether the holder provably no longer runs. Two things prove it: its
       # pid, asked in the same process table, is dead or now belongs to a
-      # process that started at another time; or the machine it ran on has
-      # rebooted since, which is this machine with a new boot session.
+      # process that started at another time; or the machine its pid ran on
+      # has rebooted since, which is this machine with a new boot session.
+      # A lock with no pid (a `session_name:` session) is tied to no process
+      # and survives a reboot: only its time limit ends it.
       # Anything else, a node identity this machine cannot read, a lock an
       # older gem wrote without one, another machine, is not proof, and
       # leaves the lock to its time limit.
@@ -369,7 +371,7 @@ module Agent
       # @return [Boolean]
       def gone?(platform = Platform.current)
         case node(platform)
-        when :rebooted then true
+        when :rebooted then !pid.nil?
         when :same_boot then !pid.nil? && ProcessInfo.alive?(pid, started_at:, started:) == false
         else false
         end
