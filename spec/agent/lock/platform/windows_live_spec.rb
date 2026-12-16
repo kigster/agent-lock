@@ -62,4 +62,14 @@ RSpec.describe Agent::Lock::Platform::Windows, :windows do
   it "names the boot session by the hashed MachineGuid and a boot time" do
     expect(platform.boot_session).to match(%r{\A\h{32}/\d+\z})
   end
+
+  # Locality needs a device and an inode; an inode of 0 reads as "cannot tell".
+  it "gives a checkout root an inode, so a lock can record where it was taken" do
+    root = File.expand_path("../../../..", __dir__)
+
+    aggregate_failures do
+      expect(File.stat(root).ino).to be_positive
+      expect(Agent::Lock::Locality.of(root, platform)).to match(%r{\A\h{32}/\d+:\d+:\d+\z})
+    end
+  end
 end

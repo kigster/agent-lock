@@ -60,7 +60,7 @@ RSpec.describe Agent::Lock::Locality do
     end
 
     # A bind mount puts one directory at two paths.
-    it "is local at whatever path it is mounted" do
+    it "is local at whatever path it is mounted", :posix do
       mounted = File.join(tmp, "mounted")
       File.symlink(checkout, mounted)
 
@@ -128,7 +128,7 @@ RSpec.describe Agent::Lock::Locality do
       expect(described_class.judge(record.with(tree_id: mark.with(device: 0).to_s), checkout, rebooted)).to be(true)
     end
 
-    it "is not local at another path" do
+    it "is not local at another path", :posix do
       mounted = File.join(tmp, "mounted")
       File.symlink(checkout, mounted)
 
