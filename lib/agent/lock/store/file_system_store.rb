@@ -113,13 +113,21 @@ module Agent
         # process (a facade) used to share `<pid>.tmp`, and the first rename
         # left the others renaming a file that was gone.
         #
+        # Never brings back a lock that is gone, as RedisStore#update does not.
+        # Every write holds the mutex, so the file cannot go between this
+        # check and the rename.
+        #
         # @param record [Record]
-        # @return [void]
+        # @return [Boolean] false when the lock was gone, and nothing was written
+        # rubocop:disable-next Naming/PredicateMethod
         def update(record)
           path = record.path || path_for(record.id)
+          return false unless File.exist?(path)
+
           temp = "#{path}.#{Process.pid}.#{SecureRandom.hex(6)}.tmp"
           File.write(temp, record.to_markdown)
           File.rename(temp, path)
+          true
         end
 
         # @param record [Record]

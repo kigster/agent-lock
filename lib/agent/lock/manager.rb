@@ -187,8 +187,7 @@ module Agent
           next result(:refused, [record]) unless record.held_by?(identity)
 
           updated = renewal.noted(record, text)
-          store.update(updated)
-          result(:noted, [updated])
+          store.update(updated) ? result(:noted, [updated]) : result(:not_found, [])
         end
       end
 
@@ -312,12 +311,20 @@ module Agent
       def take(scope, intent)
         sweep
         refusal = why_not(scope)
-        return result(:already_mine, renewal.touch_own(refusal.records)) if refusal&.status == :already_mine
+        refusal = already_mine(refusal.records) if refusal&.status == :already_mine
         return refusal if refusal
 
         record = Record.build(scope: scope, tree: tree, identity: identity, intent: intent, ttl: ttl)
         store.create(record) ? result(:acquired, [record]) : result(:held, conflicts(scope))
       end
+
+      # Acquiring a scope you already hold touches the locks that cover it.
+      #
+      # @param records [Array<Record>] this session's locks that contain the scope
+      # @return [Result, nil] :already_mine with the locks as they now stand,
+      #   or nil when every one of them went away before it could be touched,
+      #   which leaves the scope free to take
+      def already_mine(records) = renewal.touch_own(records).then { result(:already_mine, it) if it.any? }
 
       # Everything standing between this session and the scope it asked for,
       # in the order the caller can do something about.
@@ -441,7 +448,8 @@ module Agent
           return result(:interrupted, [lookup.besides(record, scope)].compact)
         end
 
-        store.update(adopted) unless moved
+        return result(:not_found, []) unless moved || store.update(adopted)
+
         Thaw.call(record)
         result(:resumed, [adopted])
       end

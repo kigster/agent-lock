@@ -163,9 +163,12 @@ RSpec.describe Agent::Lock::Store::RedisStore, type: :checkout do
 
   it "replaces a lock in place when its notes change" do
     store.create(record)
-    store.update(record.note("halfway"))
 
-    expect(store.find(scope).intent).to include("halfway")
+    expect([store.update(record.note("halfway")), store.find(scope).intent]).to match([true, /halfway/])
+  end
+
+  it "does not bring back a lock that is gone" do
+    expect([store.update(record), store.find(scope)]).to eq([false, nil])
   end
 
   describe "chosen deliberately, never guessed" do

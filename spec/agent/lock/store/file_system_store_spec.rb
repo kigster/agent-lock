@@ -105,6 +105,14 @@ RSpec.describe Agent::Lock::Store::FileSystemStore, type: :checkout do
   end
 
   describe "#update" do
+    it "does not bring back a lock that is gone" do
+      scope = Agent::Lock::Scope.parse("workflow/**", tree: tree)
+      identity = Agent::Lock::Identity.new(env: { "AGENT_ID" => "luke-backend" })
+      record = Agent::Lock::Record.build(scope: scope, tree: tree, identity: identity, intent: "installer")
+
+      expect([store.update(record), store.find(scope)]).to eq([false, nil])
+    end
+
     # A temp file named by pid alone is one file to every thread of a
     # process: the first rename takes it, and the rest raise Errno::ENOENT.
     # Manager rewrites only inside the mutex now, so nothing above the store

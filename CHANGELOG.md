@@ -26,7 +26,7 @@ Every lock now expires: four hours after its holder last touched it, on every ma
 
 ### Changed
 
-- **A Redis key expires with its lock** ([#83]): it carries what is left of the lock's limit as its own TTL, refreshed on every touch, so a lock disappears even if no `alock` process ever runs again.
+- **A Redis key expires with its lock** ([#83]): it carries what is left of the lock's limit as its own TTL, refreshed on every touch, so a lock disappears even if no `alock` process ever runs again. A touch writes only over a lock that is still there, in both stores: one that expired or was broken between the read and the write stays gone, and `renew` or `note` on it answers not found.
 - **A holder is judged by its node, not its host name** ([#88]). A lock records `boot_session` (Linux: the boot id with the pid namespace; macOS: `kern.bootsessionuuid`) and `machine` (Linux: `/etc/machine-id` with the pid namespace; macOS: `IOPlatformUUID`). The same boot session asks the pid; the same machine with another boot session means the holder rebooted away and its lock ends; anything else, or a value missing on either side, leaves the lock to its time limit. `host` stays in the record for people to read. Neither value goes into the lock key.
 - **`break` reaches any lock `list` shows** ([#85]). When this branch has no lock on the path, it breaks the one lock on it on another branch of the repository, naming that branch and its host, and refuses with every match listed when there are several. `release` does the same for your own lock.
 

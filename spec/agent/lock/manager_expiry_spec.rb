@@ -135,6 +135,35 @@ RSpec.describe Agent::Lock::Manager, type: :checkout do
     end
   end
 
+  # A Redis key can expire on the server, or be deleted by another
+  # repository's `release-all`, between the read and the write that touches
+  # it. The write must not bring it back.
+  describe "a lock that goes away before it is written back" do
+    before do
+      luke.acquire("workflow/**")
+      allow(luke.store).to receive(:update).and_wrap_original do |update, record|
+        luke.store.delete(record)
+        update.call(record)
+      end
+    end
+
+    it "stays gone after a renew, which finds nothing to renew" do
+      expect([luke.renew("workflow/**").status, luke.store.all]).to eq([:not_found, []])
+    end
+
+    it "is left out of a renew of every lock" do
+      expect(luke.renew.records).to be_empty
+    end
+
+    it "stays gone after a note, which says it is not locked" do
+      expect([luke.note("workflow/**", "halfway").status, luke.store.all]).to eq([:not_found, []])
+    end
+
+    it "is taken afresh by an acquire of the same scope" do
+      expect([luke.acquire("workflow/**").status, luke.store.all.size]).to eq([:acquired, 1])
+    end
+  end
+
   # #88: a lock is judged by the node that took it, not by its host name.
   describe "the node a holder ran on" do
     it "ends the lock at once when the same boot session finds its pid dead" do

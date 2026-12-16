@@ -40,16 +40,18 @@ module Agent
           return [:interrupted, [record]] if record.orphaned?
           return [:refused, [record]] unless record.signed_by?(@identity)
 
-          [:renewed, touch([record])]
+          touched = touch([record])
+          touched.any? ? [:renewed, touched] : [:not_found, []]
         end
 
         # Acquiring a scope you already hold is a touch. Only the locks this
         # session signed are touched.
         #
         # @param records [Array<Record>] the locks covering the scope
-        # @return [Array<Record>] the same locks, as they now stand
+        # @return [Array<Record>] the same locks, as they now stand, less any
+        #   of this session's that went away before the touch could write it
         def touch_own(records)
-          records.map { |record| record.signed_by?(@identity) ? touch([record]).first : record }
+          records.flat_map { |record| record.signed_by?(@identity) ? touch([record]) : [record] }
         end
 
         # @param record [Record]
@@ -62,13 +64,15 @@ module Agent
         def ttl_for(record) = @given || record.ttl || @resolved.call
 
         # Writes each record back, touched. The store refreshes a Redis
-        # key's expiry with it.
+        # key's expiry with it. A lock that expired or was broken between the
+        # read and the write is not brought back, and is left out.
         #
         # @param records [Array<Record>]
         # @return [Array<Record>] the records as written
         def touch(records)
-          records.map do |record|
-            record.touched(ttl: ttl_for(record)).tap { |updated| @store.update(updated) }
+          records.filter_map do |record|
+            updated = record.touched(ttl: ttl_for(record))
+            updated if @store.update(updated)
           end
         end
 

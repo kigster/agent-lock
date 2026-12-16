@@ -166,9 +166,17 @@ module Agent
           !!client.set(key_for(record.id, record.lock_key), record.to_markdown, nx: true, ex: expiry(record))
         end
 
+        # Rewrites a lock that is still there, and never brings one back. A key
+        # that expired on the server, or was deleted by a `break` or by another
+        # repository's `release-all`, between the read and this write stays
+        # gone: `XX` writes only over an existing key.
+        #
         # @param record [Record]
-        # @return [void]
-        def update(record) = client.set(key_for(record.id, record.lock_key), record.to_markdown, ex: expiry(record))
+        # @return [Boolean] false when the key was gone, and nothing was written
+        # rubocop:disable-next Naming/PredicateMethod
+        def update(record)
+          !!client.set(key_for(record.id, record.lock_key), record.to_markdown, ex: expiry(record), xx: true)
+        end
 
         # By the key the record was read from when it was read from Redis,
         # which for a lock another version of this gem wrote, or another
