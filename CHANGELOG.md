@@ -6,6 +6,7 @@
 
 - **A bare `alock renew` that renews nothing exits 1** ([#100]). It answered `Renewed 0 lock(s).` and exited 0, so an agent whose `renew` reached another store (a `-u` left off, another Redis) believed its locks safe while they lapsed. It now answers `NOT LOCKED: <holder> holds no lock in the store <store>, so nothing was renewed` on STDERR, with a `HINT:` naming the two likely causes: the wrong store, or locks that already lapsed. `renew <scope>` and a bare `renew` that renews at least one lock are unchanged. **A script that runs a bare `alock renew` while it may hold nothing now sees exit 1**: a heartbeat loop, or anything under `set -e`. Renew by scope there, or add `|| true` where holding nothing is fine. From Ruby, `Facade#renew` with no scope returns a `Manager::Result` with status `:none_held` (`code` 1) instead of `:renewed` with no records; it does not raise, as `:not_found` from `release` does not.
 - **`alock show repos` and `show repo` read the Redis the checkout's locks are in** ([#100]): `-u`, then `AGENT_LOCK_REDIS_URL`, then the store the checkout recorded, as every other verb does. In a checkout bound to the file store, with no Redis named, they exit 2 with `HINT: run 'alock list'` instead of reading some other Redis. Outside a checkout, or in one where no lock was ever taken, they search `REDIS_URL` and the local Redis as before, and still write no backend marker. A named Redis read from a checkout bound to the file store prints, on STDERR, that this checkout's locks are in the file store, with rows as well as without. `Facade#show_repos` gains `dir:`. On a Redis facade, both facade methods read the facade's own Redis unless the call names another, as `list` does; a file facade follows the CLI's rule, raising `Store::Mismatch` in a checkout bound to the file store.
+- `release-all` names the checkout (and the host, when it is another machine) of a lock it released but could not thaw, with the `chflags -R nouchg` command for that directory, and returns it in `Manager::Result#unthawed` and `#warnings` instead of writing to STDERR from the library, where a Ruby caller could not catch it and `$VERBOSE = nil` silenced it ([#97]). The CLI prints the same line on STDERR; `GivingUp::NOT_THAWED` is gone, `Manager::Unthawed#to_s` words it.
 
 ### Fixed
 
@@ -278,6 +279,7 @@ First release.
 [#93]: https://github.com/kigster/agent-lock/issues/93
 [#94]: https://github.com/kigster/agent-lock/pull/94
 [#95]: https://github.com/kigster/agent-lock/pull/95
+[#97]: https://github.com/kigster/agent-lock/issues/97
 [#98]: https://github.com/kigster/agent-lock/pull/98
 [#99]: https://github.com/kigster/agent-lock/issues/99
 [#100]: https://github.com/kigster/agent-lock/issues/100
