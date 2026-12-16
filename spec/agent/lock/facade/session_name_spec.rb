@@ -25,7 +25,7 @@ RSpec.describe Agent::Lock::Facade::Session, type: :checkout do
       expect(plan.acquire("workflow/lib/cli.rb", dir: checkout, agent_id: "luke-backend").status).to eq(:acquired)
     end
 
-    context "when the host that took the lock has exited" do
+    context "when the host that took the lock has exited", :posix do
       before do
         Process.wait(fork do
           locker(session_name: "plan-003.00").acquire("workflow/**", dir: checkout)

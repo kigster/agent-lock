@@ -2,6 +2,8 @@
 
 require "openssl"
 
+require_relative "ancestor"
+
 module Agent
   module Lock
     module Platform
@@ -26,6 +28,14 @@ module Agent
         # a shared Redis, or in `--json`, would publish it.
         MACHINE_KEY = "agent-lock machine"
 
+        # Every platform's `machine` goes through this, Windows included, so
+        # no raw machine id is ever written into a lock.
+        #
+        # @param id [String, nil] a raw machine id
+        # @return [String, nil] its HMAC-SHA256 under {MACHINE_KEY}, 32 hex
+        #   digits: equal for equal ids, and not the id
+        def self.fingerprint(id) = id && OpenSSL::HMAC.hexdigest("SHA256", MACHINE_KEY, id)[0, 32]
+
         # `ps -o lstart=` under {FIXED_CLOCK}, e.g. "Sat Nov 28 21:57:53 2026".
         LSTART = /\A[A-Z][a-z]{2} (?<month>[A-Z][a-z]{2}) +(?<day>\d+) (?<clock>\d\d:\d\d:\d\d) (?<year>\d{4})\z/
 
@@ -43,6 +53,27 @@ module Agent
         def parent_of(pid)
           value = ps(pid, "ppid")
           value && Integer(value, exception: false)
+        end
+
+        # The process and its ancestors, nearest first, asked of `ps` one
+        # step at a time, as the caller walks: a walk that stops at the first
+        # hop asks nothing about the rest.
+        #
+        # @param pid [Integer]
+        # @yieldparam ancestor [Ancestor]
+        # @return [Enumerator, nil] an Enumerator without a block
+        # @raise [Unanswerable] when `ps` cannot run
+        def lineage(pid)
+          return enum_for(__method__, pid) unless block_given?
+
+          seen = {}
+          while pid&.positive? && !seen[pid]
+            seen[pid] = true
+            name = command(pid) or break
+            parent = parent_of(pid)
+            yield Ancestor.new(pid:, parent:, name:)
+            pid = parent
+          end
         end
 
         # When the process started, which is what tells a live process from a
@@ -72,6 +103,14 @@ module Agent
         # @return [String, nil] this machine, the same across reboots; nil
         #   when it cannot be read
         def machine = nil
+
+        # @param path [String] a path or glob as typed
+        # @return [String] the same: a backslash is a glob escape here, not a separator
+        def portable(path) = path
+
+        # @return [Boolean] false: a rename here replaces an open file, so
+        #   an EACCES from one is a real refusal, not somebody reading it
+        def contended_rename? = false
 
         private
 
@@ -129,9 +168,8 @@ module Agent
         end
 
         # @param id [String, nil] a raw machine id
-        # @return [String, nil] its HMAC-SHA256 under {MACHINE_KEY}, 32 hex
-        #   digits: equal for equal ids, and not the id
-        def fingerprint(id) = id && OpenSSL::HMAC.hexdigest("SHA256", MACHINE_KEY, id)[0, 32]
+        # @return [String, nil] see {.fingerprint}
+        def fingerprint(id) = Posix.fingerprint(id)
 
         # @param command [Array<String>]
         # @return [String] what it printed

@@ -11,16 +11,22 @@ RSpec.describe Agent::Lock::Platform do
 
   describe ".detect" do
     it "chooses by RUBY_PLATFORM, and knows nothing of anything else" do
-      found = %w[arm64-darwin25 x86_64-linux x64-mingw-ucrt].map { described_class.detect(it).class }
+      names = %w[arm64-darwin25 x86_64-linux x64-mingw-ucrt x86_64-freebsd14]
+      found = names.map { described_class.detect(it).class }
 
-      expect(found).to eq([described_class::Darwin, described_class::Linux, described_class::Unknown])
+      expect(found).to eq([described_class::Darwin, described_class::Linux, described_class::Windows,
+                           described_class::Unknown])
     end
   end
 
   describe described_class::Posix do
     subject(:platform) { described_class.new }
 
-    it "answers the process questions about this process" do
+    it "takes a refused rename at its word, since a rename here replaces an open file" do
+      expect(platform.contended_rename?).to be(false)
+    end
+
+    it "answers the process questions about this process", :posix do
       aggregate_failures do
         expect(platform.command(Process.pid)).to match(%r{\A[^/]+\z})
         expect(platform.parent_of(Process.pid)).to eq(Process.ppid)
@@ -28,7 +34,13 @@ RSpec.describe Agent::Lock::Platform do
       end
     end
 
-    it "says nothing about a process that is gone" do
+    it "walks up from this process to its parent, asking only as far as it is walked", :posix do
+      first = platform.lineage(Process.pid).first
+
+      expect([first.pid, first.parent, first.name]).to eq([Process.pid, Process.ppid, platform.command(Process.pid)])
+    end
+
+    it "says nothing about a process that is gone", :posix do
       pid = Process.spawn("true")
       Process.wait(pid)
 
@@ -149,10 +161,11 @@ RSpec.describe Agent::Lock::Platform do
 
     it "cannot tell anything about a process or this node" do
       aggregate_failures do
-        %i[command parent_of started_at].each do |question|
+        %i[command parent_of started_at lineage].each do |question|
           expect { platform.public_send(question, Process.pid) }.to raise_error(Agent::Lock::Platform::Unanswerable)
         end
         expect([platform.machine, platform.boot_session, platform.shell?("bash")]).to eq([nil, nil, true])
+        expect(platform.contended_rename?).to be(false)
       end
     end
 
@@ -162,6 +175,7 @@ RSpec.describe Agent::Lock::Platform do
       aggregate_failures do
         expect(Agent::Lock::ProcessInfo.command(Process.pid)).to be_nil
         expect(Agent::Lock::ProcessInfo.alive?(Process.pid, started_at: "x")).to be_nil
+        expect(Agent::Lock::ProcessInfo.lineage(Process.pid).to_a).to be_empty
       end
     end
   end

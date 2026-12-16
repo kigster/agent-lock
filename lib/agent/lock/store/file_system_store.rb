@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require_relative "../error"
+require_relative "../platform"
 require_relative "../record"
 
 require "fileutils"
@@ -22,11 +23,19 @@ module Agent
         # write, so anything near this is somebody stuck, not somebody busy.
         MUTEX_TIMEOUT = 15
 
+        # How often {#update} tries to rename over a lock that Windows says
+        # is in use, about a second in all before it gives up.
+        RENAME_ATTEMPTS = 20
+
         attr_reader :tree
 
         # @param tree [Tree] the checkout whose store directory holds the locks
-        def initialize(tree)
+        # @param sleeper [#call] waits the seconds it is given between tries,
+        #   for the mutex and for a refused rename; a spec passes one that
+        #   only counts
+        def initialize(tree, sleeper: Kernel.method(:sleep))
           @tree = tree
+          @sleeper = sleeper
         end
 
         # @return [String]
@@ -93,11 +102,16 @@ module Agent
         # Atomic: two agents racing for one scope cannot both win, because only
         # one File::EXCL create succeeds.
         #
+        # Written in binary mode, as {#update} writes, so a lock holds the same
+        # bytes on every platform. In text mode Windows wrote CRLF, which a
+        # binary read hands back, and a multi-line intent gained one more CR
+        # on every rewrite.
+        #
         # @param record [Record]
         # @return [Boolean] false when somebody else got there first
         def create(record)
           FileUtils.mkdir_p(dir)
-          File.open(path_for(record.id), File::WRONLY | File::CREAT | File::EXCL) do |file|
+          File.open(path_for(record.id), File::WRONLY | File::CREAT | File::EXCL | File::BINARY) do |file|
             file.write(record.to_markdown)
           end
           true
@@ -129,17 +143,24 @@ module Agent
         # @param record [Record]
         # @return [Boolean] false when the lock was gone or had lapsed, and
         #   nothing was written
+        # @raise [Errno::EACCES] on Windows, when the lock stayed open
+        #   elsewhere through every attempt in {RENAME_ATTEMPTS}
         # rubocop:disable-next Naming/PredicateMethod
         def update(record)
           path = record.path || path_for(record.id)
           return false unless File.exist?(path) && !lapsed?(path)
 
           temp = "#{path}.#{Process.pid}.#{SecureRandom.hex(6)}.tmp"
-          File.write(temp, record.to_markdown)
-          File.rename(temp, path)
+          File.binwrite(temp, record.to_markdown)
+          replace(temp, path)
           true
         end
 
+        # `rm_f` swallows its own failure. On Windows a delete succeeds while
+        # a reader has the file open only because {Record.contents} opens it with
+        # `File::SHARE_DELETE`; without it, a `release` that raced a `list`
+        # reported success and left the lock behind.
+        #
         # @param record [Record]
         # @return [void]
         def delete(record) = FileUtils.rm_f(record.path || path_for(record.id))
@@ -161,7 +182,7 @@ module Agent
         # @return [Boolean] false when the file changed or went away since the read
         def delete_if_unchanged(record)
           path = record.path || path_for(record.id)
-          return false unless record.source.nil? || File.read(path) == record.source
+          return false unless record.source.nil? || Record.contents(path) == record.source
 
           File.delete(path)
           true
@@ -189,12 +210,49 @@ module Agent
 
         private
 
+        # @return [#call] see {#initialize}
+        attr_reader :sleeper
+
         # @param path [String] a lock file
         # @return [Boolean] whether the lock in it has outlived the limit it
         #   states; false for one that states none, or cannot be read
         def lapsed?(path)
           stored = Record.read(path)
           !stored&.ttl.nil? && stored.lapsed?(stored.ttl)
+        end
+
+        # `File.rename` is `MoveFileEx` on Windows, which refuses with EACCES
+        # to replace a file while any other handle is open on it, whatever
+        # that handle's sharing mode (only `FILE_RENAME_FLAG_POSIX_SEMANTICS`
+        # lifts that, and Ruby does not pass it), and while another thread
+        # is renaming over it. `list`, `check` and `mine` read lock files
+        # outside the mutex, so a holder's `renew` or `note` failed whenever
+        # somebody listed, and a renew that fails lets a live lock lapse.
+        # Readers hold a lock for a moment, so the retry here is what gets
+        # the rename through; `File::SHARE_DELETE` in {Record.contents} does not
+        # help it, see there. POSIX replaces an open file without complaint,
+        # so an EACCES there is a real one and is raised at once.
+        #
+        # @param temp [String] the new version, written beside the lock
+        # @param path [String] the lock
+        # @return [void]
+        # @raise [Errno::EACCES] when the rename never went through; the
+        #   temp file is removed first
+        def replace(temp, path)
+          attempts = RENAME_ATTEMPTS
+          delay = 0.005
+          begin
+            File.rename(temp, path)
+          rescue Errno::EACCES
+            if Platform.current.contended_rename? && (attempts -= 1).positive?
+              sleeper.call(delay * rand(1.0..2.0))
+              delay = [delay * 2, 0.05].min
+              retry
+            end
+
+            FileUtils.rm_f(temp)
+            raise
+          end
         end
 
         # Polls with a non-blocking flock rather than blocking on it, because
@@ -216,7 +274,7 @@ module Agent
 
             # Jittered, so that processes which all lost the same round do not
             # all come back for the next one at the same instant.
-            sleep(delay * rand(0.5..1.0))
+            sleeper.call(delay * rand(0.5..1.0))
             delay = [delay * 2, 0.1].min
           end
         end

@@ -12,7 +12,7 @@ require "redis"
 # Every claimant here is a process of its own, as it is in real life, and
 # they are held at a gate until all of them are ready, so that they really do
 # ask at once rather than one after another as fork happens to schedule them.
-RSpec.describe "claiming overlapping scopes at the same moment", type: :checkout do
+RSpec.describe "claiming overlapping scopes at the same moment", :posix, type: :checkout do
   let(:claims) do
     (1..10).flat_map { |n| [["wide-#{n}", "lib/**"], ["narrow-#{n}", "lib/a#{n}.rb"]] }
   end

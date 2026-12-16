@@ -40,7 +40,7 @@ RSpec.describe Agent::Lock::Store::FileSystemStore, type: :checkout do
       counter = File.join(checkout, "counter")
       File.write(counter, "0")
 
-      statuses = Array.new(4) { fork_incrementer(counter, rounds: 25) }.map { |pid| Process.wait2(pid).last }
+      statuses = Array.new(4) { spawn_incrementer(counter, rounds: 25) }.map { |pid| Process.wait2(pid).last }
 
       aggregate_failures do
         expect(statuses).to all(be_success)
@@ -125,6 +125,31 @@ RSpec.describe Agent::Lock::Store::FileSystemStore, type: :checkout do
     end
   end
 
+  # In text mode Windows wrote CRLF, so a lock held different bytes there,
+  # and a multi-line intent gained a CR on every rewrite. Byte for byte on
+  # every platform, the Windows job included.
+  describe "the bytes a lock is written as" do
+    let(:scope) { Agent::Lock::Scope.parse("workflow/**", tree: tree) }
+    let(:identity) { Agent::Lock::Identity.new(env: { "AGENT_ID" => "luke-backend" }) }
+    let(:record) do
+      Agent::Lock::Record.build(scope: scope, tree: tree, identity: identity, intent: "first line\nsecond line")
+    end
+    let(:path) { store.path_for(record.id) }
+
+    before { store.create(record) }
+
+    it "are the document itself when created" do
+      expect(File.binread(path)).to eq(record.to_markdown.b)
+    end
+
+    it "stay the document itself through rewrites" do
+      2.times { store.update(store.find(scope).with(intent: "#{store.find(scope).intent}\nmore")) }
+
+      expect([File.binread(path).count("\r"), store.find(scope).intent])
+        .to eq([0, "first line\nsecond line\nmore\nmore"])
+    end
+  end
+
   describe "#update" do
     it "does not bring back a lock that is gone" do
       scope = Agent::Lock::Scope.parse("workflow/**", tree: tree)
@@ -194,6 +219,130 @@ RSpec.describe Agent::Lock::Store::FileSystemStore, type: :checkout do
 
       expect([errors, store.find(scope).intent]).to match([[], /\Awriter \d, round 24\z/])
     end
+
+    # Windows refuses to rename over a file another handle has open, which
+    # is every `list` that happens to be reading it, so EACCES there is
+    # contention to wait out. The platform is swapped and the refusals
+    # stubbed, since this runs on any operating system.
+    context "when the rename over the lock is refused" do
+      # Waits by counting, so running out of tries costs no real second.
+      subject(:store) { described_class.new(tree, sleeper: ->(seconds) { naps << seconds }) }
+
+      let(:scope) { Agent::Lock::Scope.parse("workflow/**", tree: tree) }
+      let(:identity) { Agent::Lock::Identity.new(env: { "AGENT_ID" => "luke-backend" }) }
+      let(:record) { Agent::Lock::Record.build(scope: scope, tree: tree, identity: identity, intent: "installer") }
+      let(:naps) { [] }
+
+      before { store.create(record) }
+
+      after { Agent::Lock::Platform.current = nil }
+
+      # @return [Array<String>] temp files an update left beside the locks
+      def temps = Dir.glob(File.join(store.dir, "*.tmp"))
+
+      # @param platform [Agent::Lock::Platform::Posix, Agent::Lock::Platform::Windows]
+      def on(platform) = Agent::Lock::Platform.current = platform
+
+      # @param refusals [Integer] how many renames fail before one goes through
+      def refuse_renames(refusals)
+        tried = 0
+        allow(File).to receive(:rename).and_wrap_original do |original, *paths|
+          (tried += 1) <= refusals ? raise(Errno::EACCES, paths.last) : original.call(*paths)
+        end
+      end
+
+      it "tries again on Windows until it goes through" do
+        on(Agent::Lock::Platform::Windows.new)
+        refuse_renames(3)
+
+        store.update(record.with(intent: "renewed"))
+
+        aggregate_failures do
+          expect(store.find(scope).intent).to eq("renewed")
+          expect(File).to have_received(:rename).exactly(4).times
+          expect(temps).to be_empty
+        end
+      end
+
+      it "gives up on Windows after a bounded number of tries, leaving no temp file behind" do
+        on(Agent::Lock::Platform::Windows.new)
+        refuse_renames(Float::INFINITY)
+
+        aggregate_failures do
+          expect { store.update(record.with(intent: "renewed")) }.to raise_error(Errno::EACCES)
+          expect(File).to have_received(:rename).exactly(described_class::RENAME_ATTEMPTS).times
+          expect(naps.size).to eq(described_class::RENAME_ATTEMPTS - 1)
+          expect(naps.sum).to be_between(0.8, 1.7)
+          expect([temps, store.find(scope).intent]).to eq([[], "installer"])
+        end
+      end
+
+      it "raises at once elsewhere, where a refusal is a real one" do
+        on(Agent::Lock::Platform::Linux.new)
+        refuse_renames(1)
+
+        aggregate_failures do
+          expect { store.update(record.with(intent: "renewed")) }.to raise_error(Errno::EACCES)
+          expect(File).to have_received(:rename).once
+          expect([naps, temps]).to eq([[], []])
+        end
+      end
+    end
+  end
+
+  # How NTFS treats a lock somebody is reading, with the reader opening it
+  # as Record.contents does: in binary mode, the only one in which Ruby on
+  # Windows passes the share flags on.
+  describe "a lock that is open for reading", :windows do
+    # Really waits, and counts every wait, so an example can tell a rename
+    # that went through at once from one that was refused and retried.
+    subject(:store) do
+      described_class.new(tree, sleeper: lambda { |seconds|
+        naps << seconds
+        sleep(seconds)
+      })
+    end
+
+    let(:naps) { [] }
+    let(:scope) { Agent::Lock::Scope.parse("workflow/**", tree: tree) }
+    let(:identity) { Agent::Lock::Identity.new(env: { "AGENT_ID" => "luke-backend" }) }
+    let(:record) { Agent::Lock::Record.build(scope: scope, tree: tree, identity: identity, intent: "installer") }
+
+    before { store.create(record) }
+
+    # @return [String] the lock file
+    def path = store.path_for(record.id)
+
+    # Without File::SHARE_DELETE the delete is refused, rm_f swallows the
+    # refusal, and release reports success with the file still there.
+    it "is deleted by a release, once the reader lets go" do
+      File.open(path, "rb", flags: File::SHARE_DELETE) { store.delete(record) }
+
+      expect(File.exist?(path)).to be(false)
+    end
+
+    # MoveFileEx refuses to replace a file with any handle open on it, so
+    # the update goes through on a retry after the reader closes. If no wait
+    # is counted, Ruby renamed over the open file at once, and the comment
+    # on FileSystemStore#replace is wrong.
+    it "is rewritten by an update that waits for the reader" do
+      opened = Queue.new
+      reader = Thread.new do
+        File.open(path, "rb", flags: File::SHARE_DELETE) do
+          opened << true
+          sleep 0.05
+        end
+      end
+
+      opened.pop
+      store.update(record.with(intent: "renewed"))
+      reader.join
+
+      aggregate_failures do
+        expect(store.find(scope).intent).to eq("renewed")
+        expect(naps).not_to be_empty
+      end
+    end
   end
 
   # @return [Array<Exception>] whatever an update raised, across every thread
@@ -214,20 +363,26 @@ RSpec.describe Agent::Lock::Store::FileSystemStore, type: :checkout do
     threads.flat_map(&:value)
   end
 
-  # @return [Integer] the child's pid
-  def fork_incrementer(counter, rounds:)
-    fork do
-      mine = described_class.new(Agent::Lock::Tree.for(checkout))
-      rounds.times do
-        mine.synchronize do
-          value = File.read(counter).to_i
-          sleep 0.001
-          File.write(counter, (value + 1).to_s)
-        end
+  # A process of its own, started with Process.spawn rather than fork so
+  # that this runs on Windows too, where the mutex is LockFileEx.
+  #
+  # @return [String] the script, given the checkout, the counter and the rounds
+  def incrementer = <<~RUBY
+    require "agent/lock"
+    checkout, counter, rounds = ARGV
+    store = Agent::Lock::Store::FileSystemStore.new(Agent::Lock::Tree.for(checkout))
+    Integer(rounds).times do
+      store.synchronize do
+        value = File.read(counter).to_i
+        sleep 0.001
+        File.write(counter, (value + 1).to_s)
       end
-      exit!(0)
-    rescue StandardError
-      exit!(1)
     end
+  RUBY
+
+  # @return [Integer] the child's pid
+  def spawn_incrementer(counter, rounds:)
+    lib = File.expand_path("../../../../lib", __dir__)
+    Process.spawn(RbConfig.ruby, "-I", lib, "-e", incrementer, checkout, counter, rounds.to_s)
   end
 end

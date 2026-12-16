@@ -198,20 +198,19 @@ module Agent
       end
 
       # The first ancestor that is not a shell, which is the process that lasts
-      # as long as the session does.
+      # as long as the session does. One walk, so that on Windows every hop is
+      # read from one snapshot of the process table.
       #
       # @return [Integer]
       def session_pid
         self.class.session_pid do
           pid = ::Process.ppid
-          MAX_HOPS.times do
-            name = ProcessInfo.command(pid)
-            break unless name && Platform.current.shell?(name)
+          ProcessInfo.lineage(pid).each.with_index(1) do |ancestor, hop|
+            break unless Platform.current.shell?(ancestor.name)
+            break unless ancestor.parent && ancestor.parent > 1
 
-            parent = ProcessInfo.parent_of(pid)
-            break unless parent && parent > 1
-
-            pid = parent
+            pid = ancestor.parent
+            break if hop == MAX_HOPS
           end
           pid
         end

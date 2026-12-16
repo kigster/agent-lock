@@ -23,6 +23,10 @@ SimpleCov.start do
 
   enable_coverage :branch
 
+  # The fiddle calls into Win32 run only on Windows, and are counted only
+  # there, by the `windows` CI job.
+  skip "lib/agent/lock/platform/windows/api.rb" unless Gem.win_platform?
+
   self.formatters = [
     SimpleCov::Formatter::HTMLFormatter,
     Coverage::Badge::Formatter
@@ -76,6 +80,15 @@ RSpec.configure do |config|
   config.disable_monkey_patching!
   config.expect_with(:rspec) { |c| c.syntax = :expect }
   config.include_context "a checkout", type: :checkout
+
+  # `:posix` marks an example that needs what Windows does not have:
+  # `fork`, `ps`, or POSIX signals. The file store's own exclusion is proved
+  # on Windows too, with Process.spawn (file_system_store_spec.rb).
+  config.filter_run_excluding(posix: true) if Gem.win_platform?
+
+  # `:windows` marks an example that asks the real Win32 layer, or checks
+  # how NTFS treats an open file. It runs only in the Windows CI job.
+  config.filter_run_excluding(windows: true) unless Gem.win_platform?
 
   # The default backend picks Redis when one answers locally, so a developer
   # running this suite with Redis up would otherwise have every example that

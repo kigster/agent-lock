@@ -21,6 +21,10 @@ module Agent
         # @raise [Unanswerable] always
         def started_at(pid) = command(pid)
 
+        # @param pid [Integer]
+        # @raise [Unanswerable] always
+        def lineage(pid) = command(pid)
+
         # @param name [String]
         # @return [Boolean] {Posix::SHELLS}, the best guess there is
         def shell?(name) = Posix::SHELLS.include?(name.to_s.delete_prefix("-"))
@@ -30,6 +34,13 @@ module Agent
 
         # @return [nil] cannot tell
         def machine = nil
+
+        # @param path [String]
+        # @return [String] as typed
+        def portable(path) = path
+
+        # @return [Boolean] false: an EACCES from a rename is taken at its word
+        def contended_rename? = false
       end
     end
   end

@@ -474,7 +474,7 @@ RSpec.describe Agent::Lock::Facade, type: :checkout do
     end
   end
 
-  describe "a host that dies holding a lock" do
+  describe "a host that dies holding a lock", :posix do
     # @return [Process::Status] a success only when the child took the lock
     def acquire_in_child(holder)
       pid = fork do

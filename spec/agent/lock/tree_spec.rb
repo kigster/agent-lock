@@ -54,9 +54,13 @@ RSpec.describe Agent::Lock::Tree, type: :checkout do
       end
     end
 
+    # Built from Dir.tmpdir, since `/var/tmp` is absolute only on POSIX: on
+    # Windows it is relative to the current drive.
     it "leaves an absolute value as it is" do
-      with_env("AGENT_LOCK_DIR" => "/var/tmp/agent-a-locks") do
-        expect(standing.store_dir).to eq("/var/tmp/agent-a-locks")
+      elsewhere = File.expand_path("agent-a-locks", Dir.tmpdir)
+
+      with_env("AGENT_LOCK_DIR" => elsewhere) do
+        expect(standing.store_dir).to eq(elsewhere)
       end
     end
 
