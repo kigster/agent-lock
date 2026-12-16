@@ -35,8 +35,8 @@ RSpec.describe Agent::Lock::CLI::Commands::ReleaseAll do
       expect(command.stdout).to include("RELEASED workflow/**", "Released 1 lock(s).")
       expect(command.stdout).not_to include("could not thaw")
       expect(command.stderr.lines.map(&:chomp)).to eq(
-        ["released workflow/**, but could not thaw workflow/lib/cli.rb in #{planted.tree}: " \
-         "clear them with `chflags -R nouchg #{Agent::Lock::Text.shell(planted.tree)}`"]
+        ["released workflow/**, but could not thaw 1 file(s) in #{planted.tree}: clear them with " \
+         "`cd #{Agent::Lock::Text.shell(planted.tree)} && chflags nouchg workflow/lib/cli.rb`"]
       )
     end
   end
@@ -46,8 +46,9 @@ RSpec.describe Agent::Lock::CLI::Commands::ReleaseAll do
 
     command = agent_lock("release-all")
 
+    cd = "cd #{Agent::Lock::Text.shell(planted.tree)}"
     expect(command.stderr).to include("in #{planted.tree} on host build-box: clear them on that host with " \
-                                      "`chflags -R nouchg #{Agent::Lock::Text.shell(planted.tree)}`")
+                                      "`#{cd} && chflags nouchg workflow/lib/cli.rb`")
   end
 
   it "says nothing on STDERR when every lock it released was thawed" do

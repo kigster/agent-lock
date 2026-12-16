@@ -1,5 +1,6 @@
 # frozen_string_literal: true
 
+require_relative "../freeze"
 require_relative "../text"
 
 module Agent
@@ -32,34 +33,59 @@ module Agent
         #
         # @return [String, nil] the host that took the lock, when it is not
         #   this machine; nil when it is, or when the record names none
-        def host = record.same_host? ? nil : record.host
+        def host
+          name = record.host.to_s
+          name unless name.strip.empty? || record.same_host?
+        end
 
-        # The line `alock release-all` prints: the scope, the files, the
+        # Whether the files are too many for one command line to be worth
+        # pasting: more than one `chflags` call of {Freeze::BATCH} takes.
+        #
+        # @return [Boolean]
+        def wide? = paths.size > Freeze::BATCH
+
+        # What `alock release-all` prints: the scope, how many files, the
         # checkout (and the host, when it is another machine) and the
         # command that clears them there. Every field read from the store
         # goes through {Text}, since any host sharing it may have written it.
         #
-        # @return [String]
+        # The command names each file, never the checkout's root with `-R`:
+        # other locks taken there with `--enforce` may still list files
+        # under it as frozen, and clearing those would leave each of them
+        # claiming a protection it no longer has. Frozen paths are always
+        # files (see Freeze.matches), so `-R` buys nothing. Past
+        # {Freeze::BATCH} files the line would be too long to paste, so the
+        # files follow it one per line, quoted, for `xargs` to read, which
+        # splits them across as many `chflags` calls as the system needs.
+        #
+        # @return [String] one line, or, when {#wide?}, that line and then
+        #   one indented line per file
         def to_s
-          "released #{Text.printable(record.scope)}, but could not thaw " \
-            "#{paths.map { Text.printable(it) }.join(", ")} #{where}: #{remedy}"
+          head = "released #{Text.printable(record.scope)}, but could not thaw #{paths.size} file(s) #{where}"
+          return "#{head}: clear them#{there} with `#{cd} && chflags nouchg #{quoted.join(" ")}`" unless wide?
+
+          ["#{head}: clear them#{there} with `#{cd} && xargs chflags nouchg`, given these #{paths.size} lines",
+           *quoted.map { "  #{it}" }].join("\n")
         end
 
         private
 
-        # @return [String] `in <tree>`, `in <tree> on host <host>`, or a
-        #   checkout the record does not name
+        # @return [String] `in <tree>`, or a checkout the record does not
+        #   name, then ` on host <host>` when it is another machine
         def where
-          return "in a checkout the lock does not name" if tree.nil?
-
-          ["in #{Text.printable(tree)}", ("on host #{Text.printable(host)}" if host)].compact.join(" ")
+          place = tree.nil? ? "in a checkout the lock does not name" : "in #{Text.printable(tree)}"
+          host ? "#{place} on host #{Text.printable(host)}" : place
         end
 
-        # @return [String] the `chflags` that clears them, and where to run it
-        def remedy
-          dir = tree.nil? ? "<dir>" : Text.shell(tree)
-          "clear them#{" on that host" if host} with `chflags -R nouchg #{dir}`"
-        end
+        # @return [String] ` on that host`, or nothing on this machine
+        def there = host ? " on that host" : ""
+
+        # @return [String] `cd` into the checkout, or into a placeholder
+        #   for one the record does not name
+        def cd = "cd #{tree.nil? ? "<checkout>" : Text.shell(tree)}"
+
+        # @return [Array<String>] each path as one shell argument
+        def quoted = paths.map { Text.shell(it) }
       end
     end
   end

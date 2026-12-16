@@ -163,8 +163,8 @@ RSpec.describe Agent::Lock::Manager, type: :checkout do
 
     it "words it among the result's warnings" do
       expect(released.warnings).to eq(
-        ["released lib/**, but could not thaw lib/a.rb in /srv/old on host build-box: " \
-         "clear them on that host with `chflags -R nouchg /srv/old`"]
+        ["released lib/**, but could not thaw 1 file(s) in /srv/old on host build-box: " \
+         "clear them on that host with `cd /srv/old && chflags nouchg lib/a.rb`"]
       )
     end
   end
