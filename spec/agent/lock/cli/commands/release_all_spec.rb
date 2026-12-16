@@ -32,10 +32,10 @@ RSpec.describe Agent::Lock::CLI::Commands::ReleaseAll do
 
     aggregate_failures do
       expect(command).to have_exit_status(0)
-      expect(command.stdout).to include("RELEASED workflow/**", "Released 1 lock(s).")
+      expect(command.stdout).to include("RELEASED workflow/**", "Released 1 lock.")
       expect(command.stdout).not_to include("could not thaw")
       expect(command.stderr.lines.map(&:chomp)).to eq(
-        ["released workflow/**, but could not thaw 1 file(s) in #{planted.tree}: clear them with " \
+        ["released workflow/**, but could not thaw 1 file in #{planted.tree}: clear them with " \
          "`cd #{Agent::Lock::Text.shell(planted.tree)} && chflags nouchg workflow/lib/cli.rb`"]
       )
     end

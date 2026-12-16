@@ -11,7 +11,7 @@
 ### Fixed
 
 - A `#lapsed?` spec no longer fails when the clock crosses a second boundary ([#99])
-- **Counts agree with their nouns** ([#102]). `show repos` said "1 key under the old `agent-lock:` prefix are not read"; it says "is" for one key now. `renew` says `Renewed 1 lock.`, and `switch-backend`, `acquire --enforce` and the `frozen:` line of a held lock count their locks and files the same way, rather than "lock(s)" and "file(s)".
+- **Counts agree with their nouns** ([#102]). `show repos` said "1 key under the old `agent-lock:` prefix are not read"; it says "is" for one key now. `renew` says `Renewed 1 lock.`, and `switch-backend`, `acquire --enforce` and the `frozen:` line of a held lock count their locks and files the same way, rather than "lock(s)" and "file(s)". So does `release-all`: `Released 1 lock.`, `could not thaw 1 file`, and `1 lock changed after it was read, and was left alone`, which `GivingUp.left_alone` words now that the format string `GivingUp::LEFT_ALONE` is gone.
 
 ## [5.0.0] - 2026-12-15
 

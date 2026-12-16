@@ -16,12 +16,20 @@ RSpec.describe Agent::Lock::Manager::Unthawed do
 
   context "when the lock was taken on this machine" do
     it "names the checkout, and a chflags of each file in it" do
-      expect(unthawed.to_s).to eq("released lib/**, but could not thaw 2 file(s) in /srv/shop: " \
+      expect(unthawed.to_s).to eq("released lib/**, but could not thaw 2 files in /srv/shop: " \
                                   "clear them with `cd /srv/shop && chflags nouchg lib/a.rb lib/b.rb`")
     end
 
     it "names no host" do
       expect(unthawed.host).to be_nil
+    end
+  end
+
+  context "when one file is frozen" do
+    let(:paths) { %w[lib/a.rb] }
+
+    it "counts it in the singular" do
+      expect(unthawed.to_s).to start_with("released lib/**, but could not thaw 1 file in /srv/shop: ")
     end
   end
 
@@ -35,7 +43,7 @@ RSpec.describe Agent::Lock::Manager::Unthawed do
     let(:fields) { { "tree" => "/srv/shop", "host" => "build-box", "machine" => "not-this-machine" } }
 
     it "names the host, and says to run the command there" do
-      expect(unthawed.to_s).to eq("released lib/**, but could not thaw 2 file(s) in /srv/shop on host build-box: " \
+      expect(unthawed.to_s).to eq("released lib/**, but could not thaw 2 files in /srv/shop on host build-box: " \
                                   "clear them on that host with `cd /srv/shop && chflags nouchg lib/a.rb lib/b.rb`")
     end
   end
@@ -88,7 +96,7 @@ RSpec.describe Agent::Lock::Manager::Unthawed do
     let(:lines) { unthawed.to_s.lines.map(&:chomp) }
 
     it "gives the command once, for xargs, naming how many files follow" do
-      expect(lines.first).to eq("released lib/**, but could not thaw 201 file(s) in /srv/shop: clear them with " \
+      expect(lines.first).to eq("released lib/**, but could not thaw 201 files in /srv/shop: clear them with " \
                                 "`cd /srv/shop && xargs chflags nouchg`, given these 201 lines")
     end
 

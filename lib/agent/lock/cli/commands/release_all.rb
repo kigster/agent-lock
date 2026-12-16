@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require_relative "tree_command"
+require_relative "../../grammar"
 
 module Agent
   module Lock
@@ -44,7 +45,7 @@ module Agent
               say("#{printable(repo)} (#{format})")
               group.each { |record| say("  #{verb} #{scope_of(record)}  #{where(record)}") }
             end
-            say("#{dry_run ? "Would release" : "Released"} #{records.size} lock(s).")
+            say("#{dry_run ? "Would release" : "Released"} #{Grammar.counted(records.size, "lock")}.")
           end
 
           # @param records [Array<Record>]

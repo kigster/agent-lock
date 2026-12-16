@@ -259,7 +259,7 @@ RSpec.describe Agent::Lock::CLI do
         expect(listing).to include("docs/**")
         expect(listing).not_to include("one")
         expect(agent_lock("mine").output).to include("workflow/**")
-        expect(agent_lock("release-all").output).to include("Released 2 lock(s)")
+        expect(agent_lock("release-all").output).to include("Released 2 locks.")
         expect(agent_lock("list").output).to include("No locks held")
       end
     end

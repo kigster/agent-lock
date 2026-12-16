@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require_relative "../freeze"
+require_relative "../grammar"
 require_relative "../text"
 
 module Agent
@@ -61,7 +62,8 @@ module Agent
         # @return [String] one line, or, when {#wide?}, that line and then
         #   one indented line per file
         def to_s
-          head = "released #{Text.printable(record.scope)}, but could not thaw #{paths.size} file(s) #{where}"
+          head = "released #{Text.printable(record.scope)}, " \
+                 "but could not thaw #{Grammar.counted(paths.size, "file")} #{where}"
           return "#{head}: clear them#{there} with `#{cd} && chflags nouchg #{quoted.join(" ")}`" unless wide?
 
           ["#{head}: clear them#{there} with `#{cd} && xargs chflags nouchg`, given these #{paths.size} lines",
