@@ -27,9 +27,12 @@ jobs:
           - file
           - redis
 
+    # Docker Hub rate-limits anonymous pulls (429 on GitHub's shared runners),
+    # so pull from AWS's public mirror. File-backend jobs need no Redis: an
+    # empty image skips the service for them.
     services:
       redis:
-        image: redis
+        image: ${{ matrix.backend == 'redis' && 'public.ecr.aws/docker/library/redis:8' || '' }}
         ports:
           - 6379:6379
         options: >-
