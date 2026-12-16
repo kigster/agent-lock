@@ -73,13 +73,32 @@ RSpec.describe Agent::Lock::Manager::GivingUp, type: :checkout do
     expect(seen).to eq([[:scan, false], [:thaw, true]])
   end
 
-  it "names on STDERR the files it released but could not thaw" do
-    record = take("workflow/**", "luke")
-    store.update(record.with(frozen_paths: %w[workflow/a.rb]))
-    allow(Agent::Lock::Manager::Thaw).to receive(:call).and_return(%w[workflow/a.rb])
+  describe "a lock it released but could not thaw" do
+    before do
+      record = take("workflow/**", "luke")
+      store.update(record.with(frozen_paths: %w[workflow/a.rb]))
+      take("docs/**", "luke")
+      allow(Agent::Lock::Manager::Thaw).to receive(:call, &:frozen_paths)
+    end
 
-    expect { giving_up.release_all(under:) }
-      .to output(%r{released workflow/\*\*, but could not thaw workflow/a\.rb}).to_stderr
+    it "is returned with the files still frozen, and the checkout they are in" do
+      unthawed = giving_up.release_all(under:).last
+
+      expect(unthawed.map { [it.record.scope, it.paths, it.tree] })
+        .to eq([["workflow/**", %w[workflow/a.rb], checkout]])
+    end
+
+    # The one direct STDERR write `lib/` had: a Ruby caller could not catch
+    # it, and `$VERBOSE = nil` silenced it.
+    it "is printed by nobody here" do
+      expect { giving_up.release_all(under:) }.not_to output.to_stderr
+    end
+  end
+
+  it "returns nothing unthawed for locks that froze nothing" do
+    take("workflow/**", "luke")
+
+    expect(giving_up.release_all(under:).last).to eq([])
   end
 
   it "drops nothing on a dry run" do

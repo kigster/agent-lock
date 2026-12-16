@@ -27,7 +27,9 @@ module Agent
             dry_run = options[:dry_run]
             result = manager(options).release_all(dry_run:)
             report(result.records, dry_run:)
-            warn_(result.message) if result.message
+            # A lock released whose files are still frozen gets a line of
+            # its own, naming the checkout, so `chflags` can be run there.
+            result.warnings.each { warn_(it) }
             finish(result)
           end
 

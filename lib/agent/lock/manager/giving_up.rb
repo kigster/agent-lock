@@ -1,5 +1,8 @@
 # frozen_string_literal: true
 
+require_relative "thaw"
+require_relative "unthawed"
+
 module Agent
   module Lock
     class Manager
@@ -12,10 +15,6 @@ module Agent
       # the store's mutex: {Manager} keeps the mutex, and turns what each
       # verb returns into a Result.
       class GivingUp
-        # What `release-all` says about a lock it deleted but whose frozen
-        # files it could not thaw, which would otherwise stay `uchg` unnoticed.
-        NOT_THAWED = "released %<scope>s, but could not thaw %<paths>s: clear them with `chflags -R nouchg <dir>`"
-
         # What `release-all` says about the locks it found changed, or gone,
         # by the time it came to delete them.
         LEFT_ALONE = "%<count>d lock(s) changed after they were read, and were left alone"
@@ -71,17 +70,22 @@ module Agent
         # repository could otherwise take the scope again with `--enforce`
         # and have its fresh freeze cleared while its lock still lists it.
         #
+        # A lock deleted whose files could not be thawed (taken on another
+        # machine, or by a 4.x gem that recorded no `tree_id`) comes back as
+        # an {Unthawed}, for the caller to report: nothing here prints.
+        #
         # @param dry_run [Boolean] report what would be released, and release nothing
         # @param under [#call] runs its block holding the store's mutex
-        # @return [Array(Symbol, Array<Record>, (String, nil))] :released, with
-        #   every record it released, or would have, and a message when some
-        #   changed under it
+        # @return [Array(Symbol, Array<Record>, (String, nil), Array<Unthawed>)]
+        #   :released, with every record it released, or would have; a
+        #   message when some changed under it; and the locks it released
+        #   whose frozen files are still frozen
         def release_all(under:, dry_run: false)
           held = @store.held_anywhere(@identity)
-          return [:released, held, nil] if dry_run
+          return [:released, held, nil, []] if dry_run
 
-          released, changed = give_back_all(held, under)
-          [:released, released, (format(LEFT_ALONE, count: changed.size) if changed.any?)]
+          released, changed, unthawed = give_back_all(held, under)
+          [:released, released, (format(LEFT_ALONE, count: changed.size) if changed.any?), unthawed]
         end
 
         # Looked up on this branch first. When this branch has no lock on the
@@ -98,27 +102,30 @@ module Agent
 
         # @param held [Array<Record>] as the scan read them
         # @param under [#call] runs its block holding this repository's mutex
-        # @return [Array(Array<Record>, Array<Record>)] see {#give_back}
+        # @return [Array(Array<Record>, Array<Record>, Array<Unthawed>)] see {#give_back}
         def give_back_all(held, under)
           outcomes = held.group_by { |record| @store.mutex_for(record) }.map do |mutex, records|
             holding = mutex ? ->(&critical) { @store.synchronize(mutex, &critical) } : under
             holding.call { give_back(records) }
           end
-          [outcomes.flat_map(&:first), outcomes.flat_map(&:last)]
+          Array.new(3) { |slot| outcomes.flat_map { it[slot] } }
         end
 
-        # Inside the mutex of the repository the records belong to.
+        # Inside the mutex of the repository the records belong to. What
+        # could not be thawed is only collected here: wording it asks which
+        # machine this is, which is no work for inside a mutex.
         #
         # @param records [Array<Record>] as the scan read them
-        # @return [Array(Array<Record>, Array<Record>)] those deleted and
-        #   thawed, and those left alone because they changed
+        # @return [Array(Array<Record>, Array<Record>, Array<Unthawed>)] those
+        #   deleted, those left alone because they changed, and those deleted
+        #   whose frozen files are still frozen
         def give_back(records)
           released, changed = records.partition { |record| @store.delete_if_unchanged(record) }
-          released.each do |record|
+          unthawed = released.filter_map do |record|
             stuck = Thaw.call(record)
-            warn(format(NOT_THAWED, scope: record.scope, paths: stuck.join(", "))) if stuck.any?
+            Unthawed.new(record:, paths: stuck) if stuck.any?
           end
-          [released, changed]
+          [released, changed, unthawed]
         end
 
         # {#release} on a named branch: your lock there, or a refusal naming
