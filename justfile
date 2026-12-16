@@ -83,6 +83,36 @@ doc:
     #!/usr/bin/env bash
     {{ rbenv }} rake doc
 
+# Build the .gem and verify its modes, without pushing anything
+#
+# `rake permissions` must run first: a checkout under umask 027 has its files
+# at 0640, `gem build` packs those modes as they are, and a system-wide install
+# then cannot read `agent/lock` for anyone but the installer. Its `clean`
+# prerequisite empties pkg/, so the directory is created after it runs.
+#
+# The check reads the packed data.tar.gz back, so it fails the recipe whether
+# the permissions step was skipped, broken, or bypassed.
+package: build
+    #!/usr/bin/env bash
+    set -euo pipefail
+    eval "$(rbenv init - bash 2>/dev/null || true)"
+
+    {{ rbenv }} rake permissions
+
+    mkdir -p pkg
+    gem build {{ gem_name }}.gemspec --output "{{ gem_file }}"
+
+    # bsdtar (macOS) and GNU tar print the same `-rw-r--r--` mode column. Only
+    # files and directories are judged: a symlink's own mode is never used,
+    # readers follow it to the target, which is checked as a regular file.
+    unreadable=$(tar -xOf "{{ gem_file }}" data.tar.gz | tar -tzvf - | awk '$1 ~ /^[-d]/ && $1 !~ /^[-d]r..r..r/')
+    if [[ -n "${unreadable}" ]]; then
+        echo "package: {{ gem_file }} holds entries other users cannot read:" >&2
+        echo "${unreadable}" >&2
+        exit 1
+    fi
+    echo "packaged {{ gem_file }}: every entry is world-readable"
+
 # `gem push` rather than `rake release`: release also guards the tree, tags and
 # pushes git — which `just release` does deliberately and separately — and it
 # gives no way to pass a 2FA code, so it always stopped to prompt.
@@ -97,13 +127,10 @@ doc:
 # rejected as a replay.
 #
 # Build the .gem and push it to RubyGems, non-interactively
-publish otp="": build
+publish otp="": package
     #!/usr/bin/env bash
     set -euo pipefail
     eval "$(rbenv init - bash 2>/dev/null || true)"
-
-    mkdir -p pkg
-    gem build {{ gem_name }}.gemspec --output "{{ gem_file }}"
 
     # `|| true` is load-bearing: under `set -e` a failed `op read` — not signed
     # in to 1Password, item renamed, op not installed — would abort the recipe
