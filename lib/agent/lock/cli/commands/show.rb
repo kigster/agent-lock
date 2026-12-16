@@ -140,10 +140,10 @@ module Agent
           def warn_legacy(count)
             return if count.zero?
 
-            one = count == 1
             warn_("#{Grammar.counted(count, "key")} under the old `#{Store::RedisIndex::LEGACY_PREFIX}` prefix " \
-                  "#{one ? "is" : "are"} not read by this version and #{one ? "blocks" : "block"} nobody. " \
-                  "Delete #{one ? "it once its holder is" : "them once their holders are"} done.")
+                  "#{Grammar.agree(count, "is", "are")} not read by this version and " \
+                  "#{Grammar.agree(count, "blocks", "block")} nobody. Delete " \
+                  "#{Grammar.agree(count, "it once its holder is", "them once their holders are")} done.")
           end
         end
 
