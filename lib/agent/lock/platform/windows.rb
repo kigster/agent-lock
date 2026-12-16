@@ -74,9 +74,13 @@ module Agent
 
         private
 
+        # @return [Array<ProcessEntry>] every process still running; one that
+        #   exited and is only held open by a handle is gone
+        def processes = @api.processes.select(&:running?)
+
         # @param pid [Integer, nil]
         # @return [ProcessEntry, nil]
-        def entry(pid) = pid && @api.processes.find { |each| each.pid == pid }
+        def entry(pid) = pid && processes.find { |each| each.pid == pid }
 
         # @param name [Symbol]
         # @return [String, nil] the block's answer, kept for the life of the process

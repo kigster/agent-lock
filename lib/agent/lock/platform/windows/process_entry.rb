@@ -7,7 +7,22 @@ module Agent
         # One row of a Toolhelp process snapshot, and the arithmetic that
         # reads one out of a `PROCESSENTRY32W`: kept apart from {Api} so it
         # can be checked on any platform.
-        ProcessEntry = Data.define(:pid, :parent, :name) do
+        #
+        # A process that has exited while somebody still holds a handle to
+        # it (often the parent that spawned it and never waited) stays in the
+        # snapshot with no threads, and `GetProcessTimes` still answers for
+        # it, so {#running?} is what tells it from a live one.
+        ProcessEntry = Data.define(:pid, :parent, :name, :threads) do
+          # @param pid [Integer]
+          # @param parent [Integer] `th32ParentProcessID`, which may name a
+          #   parent that exited and whose pid was handed out again
+          # @param name [String] the executable's name
+          # @param threads [Integer] `cntThreads`; zero for a process that has exited
+          def initialize(pid:, parent:, name:, threads: 1) = super
+
+          # @return [Boolean] false for a process that has exited and is only held open
+          def running? = threads.positive?
+
           class << self
             # `MAX_PATH` wide characters of `szExeFile`.
             NAME_BYTES = 260 * 2
@@ -19,12 +34,13 @@ module Agent
             # `ULONG_PTR`, so the fields after it move with the pointer size.
             #
             # @param pointer [Integer] the pointer size: 8, or 4 on 32-bit Ruby
-            # @return [Hash{Symbol => Integer}] :pid, :parent, :name and :size, in bytes
+            # @return [Hash{Symbol => Integer}] :pid, :threads, :parent, :name and :size, in bytes
             def layout(pointer)
               heap = pointer == 8 ? 16 : 12
-              parent = heap + pointer + 8
+              threads = heap + pointer + 4
+              parent = threads + 4
               name = parent + 12
-              { pid: 8, parent: parent, name: name, size: align(name + NAME_BYTES, pointer) }
+              { pid: 8, threads: threads, parent: parent, name: name, size: align(name + NAME_BYTES, pointer) }
             end
 
             # @param bytes [String] one `PROCESSENTRY32W`, as the call filled it
@@ -32,9 +48,8 @@ module Agent
             # @return [ProcessEntry]
             def decode(bytes, pointer)
               at = layout(pointer)
-              wide = bytes.byteslice(at[:name], NAME_BYTES).unpack("S<*")
-              name = wide.take_while(&:positive?).pack("U*")
-              new(pid: dword(bytes, at[:pid]), parent: dword(bytes, at[:parent]), name: name)
+              new(pid: dword(bytes, at[:pid]), parent: dword(bytes, at[:parent]),
+                  name: wide(bytes.byteslice(at[:name], NAME_BYTES)), threads: dword(bytes, at[:threads]))
             end
 
             # @param filetime [Integer] 100 ns ticks since 1601-01-01 UTC
@@ -42,6 +57,18 @@ module Agent
             def time(filetime) = Time.at((filetime - EPOCH) / 10_000_000).utc
 
             private
+
+            # Through Ruby's own transcoder, so that a name outside the BMP
+            # (a surrogate pair) decodes as one character, and a lone
+            # surrogate becomes U+FFFD rather than an invalid string that
+            # raises in `downcase`.
+            #
+            # @param bytes [String] `szExeFile`, NUL-terminated UTF-16LE
+            # @return [String] UTF-8
+            def wide(bytes)
+              text = bytes.dup.force_encoding(Encoding::UTF_16LE)
+              text.encode(Encoding::UTF_8, invalid: :replace, undef: :replace).split("\0", 2).first.to_s
+            end
 
             # @return [Integer]
             def dword(bytes, offset) = bytes.byteslice(offset, 4).unpack1("L<")

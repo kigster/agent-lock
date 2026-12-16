@@ -58,6 +58,16 @@ RSpec.describe Agent::Lock::Platform::Windows do
       Agent::Lock::Platform.current = nil
     end
 
+    # Exited, but still held open by a handle: listed, with no threads.
+    it "takes a process with no threads left for gone" do
+      table << entry.new(pid: 920, parent: 900, name: "zombie.exe", threads: 0)
+
+      aggregate_failures do
+        expect(platform.command(920)).to be_nil
+        expect(platform.started_at(920)).to be_nil
+      end
+    end
+
     it "cannot tell when a listed process refuses to be opened" do
       allow(api).to receive(:created).and_raise(Agent::Lock::Platform::Unanswerable, "access denied")
       Agent::Lock::Platform.current = platform
@@ -79,6 +89,10 @@ RSpec.describe Agent::Lock::Platform::Windows do
 
     it "is false for an agent" do
       expect(platform.shell?("claude.exe")).to be(false)
+    end
+
+    it "is false, rather than raising, for a name with a replaced lone surrogate" do
+      expect(platform.shell?("\uFFFD.exe")).to be(false)
     end
   end
 
