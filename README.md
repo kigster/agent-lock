@@ -19,11 +19,11 @@
 >
 > Version 5.0.0 breaks backward compatibility with 4.x, on purpose:
 >
-> - Every lock expires four hours after its holder last touched it, unless renewed (`alock renew`).
+> - Every lock expires four hours (the default; set `--ttl` or `AGENT_LOCK_TTL_SECONDS`) after its holder last touched it, unless renewed (`alock renew`). `AGENT_LOCK_TTL_SECONDS=0`, which used to mean "never", is refused.
 > - The Redis key label changed to `alock-v5-…`, so 4.x and 5.x hosts sharing one Redis do not see each other's locks.
-> - Record fields and the Ruby API changed (`ttl`, `machine`, `boot_session`, `expires_at`; `Facade#break_lock` and `renew` behaviour; `Identity::SHELLS` removed).
+> - Records gain `ttl`, `machine`, `boot_session` and `tree_id` (and `--json` gains `expires_at`); `Facade#renew` is new; `Facade#break_lock` now raises `Refused` on `:ambiguous`; `Identity::SHELLS` is removed.
 >
-> Upgrade every host that shares a Redis together, when `alock list` shows no held locks.
+> Upgrade every host that shares a Redis together, once `alock list`, run on the 4.x hosts in each repository, shows no held locks. A 5.x host cannot see 4.x keys; `alock release-all` on 5.0.0 is the fallback for one that was missed.
 >
 > Full list: [CHANGELOG](CHANGELOG.md).
 
