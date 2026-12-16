@@ -373,6 +373,25 @@ RSpec.describe Agent::Lock::Facade, type: :checkout do
       expect { facade.acquire("workflow/**", dir: checkout) }
         .to raise_error(Agent::Lock::Store::Mismatch, /live in redis, but this facade uses file/)
     end
+
+    # `show` reads Redis only; the refusal speaks Ruby, since a facade's
+    # caller passes `redis_url:`, never `-u`. Pinned to the file store, as
+    # the facade is: the redis run's AGENT_LOCK_BACKEND would disagree with
+    # the marker before the refusal is reached.
+    it "refuses show_repos and show_repo in a checkout bound to the file store, in the facade's own words" do
+      refusal = an_instance_of(Agent::Lock::Store::Mismatch).and having_attributes(
+        message: end_with("`show_repos` and `show_repo` read only Redis; pass redis_url: to read a Redis by name")
+      )
+
+      with_env("AGENT_LOCK_BACKEND" => "file") do
+        facade.list(dir: checkout)
+
+        aggregate_failures do
+          expect { facade.show_repos(dir: checkout) }.to raise_error(refusal)
+          expect { facade.show_repo("kigster/x", dir: checkout) }.to raise_error(refusal)
+        end
+      end
+    end
   end
 
   describe "#whoami" do

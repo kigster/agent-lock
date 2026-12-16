@@ -69,11 +69,18 @@ RSpec.describe Agent::Lock::Store::IndexSource, type: :checkout do
 
     it "refuses, and names the command that lists that checkout's locks" do
       with_env("AGENT_LOCK_BACKEND" => "file") do
-        refusal = having_attributes(message: /locks are in the file store, and `show` reads only Redis/,
+        refusal = having_attributes(message: /locks are in the file store, and `show` reads only Redis; pass -u /,
                                     command: "list")
 
         expect { described_class.for(dir: checkout) }
           .to raise_error(an_instance_of(Agent::Lock::Store::Mismatch).and(refusal))
+      end
+    end
+
+    it "names redis_url:, not -u, to a Ruby caller" do
+      with_env("AGENT_LOCK_BACKEND" => "file") do
+        expect { described_class.for(dir: checkout, surface: :ruby) }
+          .to raise_error(Agent::Lock::Store::Mismatch, /`show_repo` read only Redis; pass redis_url: to/)
       end
     end
 
