@@ -90,3 +90,22 @@ jobs:
           bundler-cache: true
       - name: Run rubocop
         run: bundle exec rubocop
+
+  # docs.yml builds the YARD site on main only, so without this job a broken
+  # docs setup (a plugin that fails to load, a stale link) first shows up
+  # after the merge. --fail-on-warning also catches undocumented-reference
+  # and unresolved-link warnings.
+  docs:
+    runs-on: ubuntu-latest
+    name: YARD docs
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Set up Ruby
+        uses: ruby/setup-ruby@v1
+        with:
+          ruby-version: '.ruby-version'
+          bundler-cache: true
+      - name: Build the YARD site
+        run: bundle exec yard doc --fail-on-warning
