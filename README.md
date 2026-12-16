@@ -15,6 +15,18 @@
 >
 > 
 
+> [!WARNING]
+>
+> Version 5.0.0 breaks backward compatibility with 4.x, on purpose:
+>
+> - Every lock expires four hours after its holder last touched it, unless renewed (`alock renew`).
+> - The Redis key label changed to `alock-v5-…`, so 4.x and 5.x hosts sharing one Redis do not see each other's locks.
+> - Record fields and the Ruby API changed (`ttl`, `machine`, `boot_session`, `expires_at`; `Facade#break_lock` and `renew` behaviour; `Identity::SHELLS` removed).
+>
+> Upgrade every host that shares a Redis together, when `alock list` shows no held locks.
+>
+> Full list: [CHANGELOG](CHANGELOG.md).
+
 This is a Ruby Gem that provides both a CLI utility `alock` that supports advisory locks on files and folders with pluggable backends (**redis** and **file system** provided out of the box, with **redis** being the default if it's available locally or if `$REDIS_URL` is set and points to a working Redis), and a Ruby API to the same commands. The two are one locker: a Ruby process and the `alock` calls of the agents it starts see, block and release each other's locks. See [A Ruby dispatcher and its `alock` agents](#a-ruby-dispatcher-and-its-alock-agents).
 
 > [!NOTE]
