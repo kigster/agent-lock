@@ -103,7 +103,7 @@ RSpec.describe Agent::Lock::Manager, type: :checkout do
     it "releases the rest, and counts the one it left alone" do
       result = manager.release_all
 
-      expect([result.records.size, result.message]).to eq([4, format(described_class::GivingUp::LEFT_ALONE, count: 1)])
+      expect([result.records.size, result.message]).to eq([4, "1 lock changed after it was read, and was left alone"])
     end
   end
 
@@ -163,7 +163,7 @@ RSpec.describe Agent::Lock::Manager, type: :checkout do
 
     it "words it among the result's warnings" do
       expect(released.warnings).to eq(
-        ["released lib/**, but could not thaw 1 file(s) in /srv/old on host build-box: " \
+        ["released lib/**, but could not thaw 1 file in /srv/old on host build-box: " \
          "clear them on that host with `cd /srv/old && chflags nouchg lib/a.rb`"]
       )
     end

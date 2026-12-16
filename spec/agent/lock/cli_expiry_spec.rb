@@ -183,7 +183,7 @@ RSpec.describe Agent::Lock::CLI do
 
       aggregate_failures do
         expect(preview.stdout).to include("WOULD RELEASE workflow/**  branch main on ")
-        expect(preview.stdout).to include("Would release 1 lock(s).")
+        expect(preview.stdout).to include("Would release 1 lock.")
         expect(command.stdout).to match(%r{^\S.* \((file store|v\d+)\)\n  RELEASED workflow/\*\*})
         expect(agent_lock("list").stdout).to include("No locks held")
       end

@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require_relative "../freeze"
+require_relative "../grammar"
 require_relative "../text"
 
 module Agent
@@ -53,19 +54,26 @@ module Agent
         # other locks taken there with `--enforce` may still list files
         # under it as frozen, and clearing those would leave each of them
         # claiming a protection it no longer has. Frozen paths are always
-        # files (see Freeze.matches), so `-R` buys nothing. Past
-        # {Freeze::BATCH} files the line would be too long to paste, so the
-        # files follow it one per line, quoted, for `xargs` to read, which
-        # splits them across as many `chflags` calls as the system needs.
+        # files (see Freeze.matches), so `-R` buys nothing.
+        #
+        # Past {Freeze::BATCH} files one line would be too long to paste, so
+        # the command is a heredoc for `xargs`, which splits the files
+        # across as many `chflags` calls as the system needs. The block,
+        # from `cd` to the closing `PATHS`, pastes as one command: the
+        # quoted delimiter keeps the shell from expanding anything in it,
+        # and every file is {Text.quoted}, so each line starts with `'` and
+        # none can close the heredoc early or run as a command of its own.
+        # {Text.printable} has already turned a newline in a name into
+        # `\x0a`, so each file is one line.
         #
         # @return [String] one line, or, when {#wide?}, that line and then
-        #   one indented line per file
+        #   the command, one file per line, and `PATHS`
         def to_s
-          head = "released #{Text.printable(record.scope)}, but could not thaw #{paths.size} file(s) #{where}"
-          return "#{head}: clear them#{there} with `#{cd} && chflags nouchg #{quoted.join(" ")}`" unless wide?
+          head = "released #{Text.printable(record.scope)}, " \
+                 "but could not thaw #{Grammar.counted(paths.size, "file")} #{where}"
+          return "#{head}: clear them#{there} with `#{cd} && chflags nouchg #{named}`" unless wide?
 
-          ["#{head}: clear them#{there} with `#{cd} && xargs chflags nouchg`, given these #{paths.size} lines",
-           *quoted.map { "  #{it}" }].join("\n")
+          ["#{head}: clear them#{there} with this command, from `cd` to the line #{delimiter}", *heredoc].join("\n")
         end
 
         private
@@ -77,15 +85,25 @@ module Agent
           host ? "#{place} on host #{Text.printable(host)}" : place
         end
 
+        # @return [String] each file as one shell argument, on one line
+        def named = paths.map { Text.shell(it) }.join(" ")
+
+        # @return [Array<String>] the `xargs` command, each file
+        #   {Text.quoted} on a line of its own, and the closing {#delimiter}
+        def heredoc = ["#{cd} && xargs chflags nouchg <<'#{delimiter}'", *paths.map { Text.quoted(it) }, delimiter]
+
+        # Closes the heredoc {#to_s} prints past {Freeze::BATCH} files. A
+        # bare word, and no file line can equal it: each starts with `'`.
+        #
+        # @return [String]
+        def delimiter = "PATHS"
+
         # @return [String] ` on that host`, or nothing on this machine
         def there = host ? " on that host" : ""
 
         # @return [String] `cd` into the checkout, or into a placeholder
         #   for one the record does not name
         def cd = "cd #{tree.nil? ? "<checkout>" : Text.shell(tree)}"
-
-        # @return [Array<String>] each path as one shell argument
-        def quoted = paths.map { Text.shell(it) }
       end
     end
   end

@@ -112,4 +112,14 @@ RSpec.describe Agent::Lock::Manager::GivingUp, type: :checkout do
 
     expect(giving_up.break_lock(scope("workflow/**")).first).to eq(:broken)
   end
+
+  describe ".left_alone" do
+    it "counts one lock in the singular" do
+      expect(described_class.left_alone(1)).to eq("1 lock changed after it was read, and was left alone")
+    end
+
+    it "counts several in the plural" do
+      expect(described_class.left_alone(2)).to eq("2 locks changed after they were read, and were left alone")
+    end
+  end
 end

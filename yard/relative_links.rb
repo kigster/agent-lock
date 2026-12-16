@@ -28,27 +28,27 @@ module RelativeLinks
       page ? %(href="#{page}#{Regexp.last_match(2)}") : link
     end
   end
-end
 
-if defined?(YARD::Templates::Helpers::HtmlHelper)
-  module RelativeLinks
-    # Post-processes the HTML YARD produces from markdown.
-    module MarkdownHook
-      # @param text [String] markdown
-      # @return [String] HTML with links to extra files pointing at their pages
-      def html_markup_markdown(text)
-        RelativeLinks.convert(super, file_page_targets)
-      end
+  # Post-processes the HTML YARD produces from markdown.
+  module MarkdownHook
+    # @param text [String] markdown
+    # @return [String] HTML with links to extra files pointing at their pages
+    def html_markup_markdown(text)
+      RelativeLinks.convert(super, file_page_targets)
+    end
 
-      private
+    private
 
-      # @return [Hash{String => String}] each extra file's path => its page
-      def file_page_targets
-        files = respond_to?(:options) && options.respond_to?(:files) ? options.files : []
-        files.to_h { |file| [file.filename, url_for_file(file)] }
-      end
+    # @return [Hash{String => String}] each extra file's path => its page
+    def file_page_targets
+      files = respond_to?(:options) && options.respond_to?(:files) ? options.files : []
+      files.to_h { |file| [file.filename, url_for_file(file)] }
     end
   end
-
-  YARD::Templates::Helpers::HtmlHelper.prepend(RelativeLinks::MarkdownHook)
 end
+
+# Unguarded: after `require "yard"` HtmlHelper is an autoload, so a
+# `defined?` guard could never skip, and if it ever did the build would
+# quietly stop rewriting links. Without one, a missing HtmlHelper is a loud
+# NameError.
+YARD::Templates::Helpers::HtmlHelper.prepend(RelativeLinks::MarkdownHook)

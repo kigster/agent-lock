@@ -19,8 +19,8 @@ RSpec.describe Agent::Lock::Manager::Result do
 
   it "warns with the message, then each lock it could not thaw" do
     stuck = instance_double(Agent::Lock::Manager::Unthawed, to_s: "released lib/**, but could not thaw …")
-    result = described_class.new(status: :released, records: [], message: "1 lock(s) changed", unthawed: [stuck])
+    result = described_class.new(status: :released, records: [], message: "1 lock changed", unthawed: [stuck])
 
-    expect(result.warnings).to eq(["1 lock(s) changed", "released lib/**, but could not thaw …"])
+    expect(result.warnings).to eq(["1 lock changed", "released lib/**, but could not thaw …"])
   end
 end

@@ -58,4 +58,19 @@ RSpec.describe Agent::Lock::Text do
       expect(Shellwords.split(described_class.shell("it's; rm -rf ~"))).to eq(["it's; rm -rf ~"])
     end
   end
+
+  # For lines inside a heredoc, where a bare line could be its delimiter.
+  describe ".quoted" do
+    it "quotes even a plain path, which .shell would leave bare" do
+      expect(%w[lib/billing/tax.rb PATHS].map { described_class.quoted(it) }).to eq(["'lib/billing/tax.rb'", "'PATHS'"])
+    end
+
+    it "survives a single quote inside the value" do
+      expect(Shellwords.split(described_class.quoted("it's"))).to eq(["it's"])
+    end
+
+    it "keeps a value with a newline on one line" do
+      expect(described_class.quoted("a\nPATHS")).to eq("'a\\x0aPATHS'")
+    end
+  end
 end

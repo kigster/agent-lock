@@ -355,7 +355,7 @@ module Agent
       #   own when it is a Redis facade, else as {Store::IndexSource} decides
       def index(dir, redis_url)
         own = @backend.name == "redis" ? self.redis_url : nil
-        Store::IndexSource.for(dir:, redis_url: redis_url || own)
+        Store::IndexSource.for(dir:, redis_url: redis_url || own, surface: :ruby)
       end
 
       # Run the block of an {#acquire} that took the lock, then release it.

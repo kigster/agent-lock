@@ -1,5 +1,6 @@
 # frozen_string_literal: true
 
+require_relative "../grammar"
 require_relative "thaw"
 require_relative "unthawed"
 
@@ -17,7 +18,13 @@ module Agent
       class GivingUp
         # What `release-all` says about the locks it found changed, or gone,
         # by the time it came to delete them.
-        LEFT_ALONE = "%<count>d lock(s) changed after they were read, and were left alone"
+        #
+        # @param count [Integer] how many, at least one
+        # @return [String] e.g. `1 lock changed after it was read, and was left alone`
+        def self.left_alone(count)
+          "#{Grammar.counted(count, "lock")} changed after " \
+            "#{Grammar.agree(count, "it was read, and was", "they were read, and were")} left alone"
+        end
 
         # @param store [Store::FileSystemStore, Store::RedisStore]
         # @param identity [Identity] who is giving locks up
@@ -85,7 +92,7 @@ module Agent
           return [:released, held, nil, []] if dry_run
 
           released, changed, unthawed = give_back_all(held, under)
-          [:released, released, (format(LEFT_ALONE, count: changed.size) if changed.any?), unthawed]
+          [:released, released, (self.class.left_alone(changed.size) if changed.any?), unthawed]
         end
 
         # Looked up on this branch first. When this branch has no lock on the

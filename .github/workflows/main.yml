@@ -28,8 +28,11 @@ jobs:
           - redis
 
     # Docker Hub rate-limits anonymous pulls (429 on GitHub's shared runners),
-    # so pull from AWS's public mirror. File-backend jobs need no Redis: an
-    # empty image skips the service for them.
+    # so pull Docker's own Official Image as published on Amazon ECR Public.
+    # File-backend jobs need no Redis: an empty image skips the service for
+    # them, so their Redis-only specs (well over a hundred, and growing)
+    # report as pending there. The redis jobs run every one of them, with
+    # only a couple pending; the file jobs' count is not a regression.
     services:
       redis:
         image: ${{ matrix.backend == 'redis' && 'public.ecr.aws/docker/library/redis:8' || '' }}
@@ -110,8 +113,16 @@ jobs:
           bundler-cache: true
       - name: Build the YARD site
         run: bundle exec yard doc --fail-on-warning
+      # yard/relative_links.rb rewrites README's [CHANGELOG](CHANGELOG.md) to
+      # the page YARD built. A link left unrewritten is plain HTML to YARD and
+      # raises no warning, so only this check notices the hook stopped working.
+      - name: Require README's CHANGELOG link to point at its YARD page
+        run: grep -q 'href="file.CHANGELOG.html"' doc/index.html
+      # A here-string, not `echo | grep -q`: grep -q exits at its first match,
+      # and under pipefail the echo it cut off (SIGPIPE) can fail the step
+      # at random (shellcheck SC2337).
       - name: Require 100% YARD documentation
         run: |
           stats="$(bundle exec yard stats --list-undoc)"
           echo "$stats"
-          echo "$stats" | grep -qx ' 100.00% documented'
+          grep -qx ' 100.00% documented' <<<"$stats"

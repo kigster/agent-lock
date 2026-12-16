@@ -16,12 +16,20 @@ RSpec.describe Agent::Lock::Manager::Unthawed do
 
   context "when the lock was taken on this machine" do
     it "names the checkout, and a chflags of each file in it" do
-      expect(unthawed.to_s).to eq("released lib/**, but could not thaw 2 file(s) in /srv/shop: " \
+      expect(unthawed.to_s).to eq("released lib/**, but could not thaw 2 files in /srv/shop: " \
                                   "clear them with `cd /srv/shop && chflags nouchg lib/a.rb lib/b.rb`")
     end
 
     it "names no host" do
       expect(unthawed.host).to be_nil
+    end
+  end
+
+  context "when one file is frozen" do
+    let(:paths) { %w[lib/a.rb] }
+
+    it "counts it in the singular" do
+      expect(unthawed.to_s).to start_with("released lib/**, but could not thaw 1 file in /srv/shop: ")
     end
   end
 
@@ -35,7 +43,7 @@ RSpec.describe Agent::Lock::Manager::Unthawed do
     let(:fields) { { "tree" => "/srv/shop", "host" => "build-box", "machine" => "not-this-machine" } }
 
     it "names the host, and says to run the command there" do
-      expect(unthawed.to_s).to eq("released lib/**, but could not thaw 2 file(s) in /srv/shop on host build-box: " \
+      expect(unthawed.to_s).to eq("released lib/**, but could not thaw 2 files in /srv/shop on host build-box: " \
                                   "clear them on that host with `cd /srv/shop && chflags nouchg lib/a.rb lib/b.rb`")
     end
   end
@@ -87,13 +95,46 @@ RSpec.describe Agent::Lock::Manager::Unthawed do
     let(:paths) { Array.new(Agent::Lock::Freeze::BATCH + 1) { "lib/f #{it}.rb" } }
     let(:lines) { unthawed.to_s.lines.map(&:chomp) }
 
-    it "gives the command once, for xargs, naming how many files follow" do
-      expect(lines.first).to eq("released lib/**, but could not thaw 201 file(s) in /srv/shop: clear them with " \
-                                "`cd /srv/shop && xargs chflags nouchg`, given these 201 lines")
+    it "says where the command starts and ends" do
+      expect(lines.first).to eq("released lib/**, but could not thaw 201 files in /srv/shop: clear them with " \
+                                "this command, from `cd` to the line PATHS")
     end
 
-    it "lists every file on a line of its own, quoted for xargs" do
-      expect(lines.drop(1)).to eq(paths.map { "  '#{it}'" })
+    it "gives xargs the files in a quoted heredoc, one per line, closed by PATHS" do
+      expect(lines.drop(1)).to eq(["cd /srv/shop && xargs chflags nouchg <<'PATHS'", *paths.map { "'#{it}'" }, "PATHS"])
+    end
+  end
+
+  # Pasted whole, the block must be one command: no file line may close the
+  # heredoc early or run on its own, and nothing in it may be expanded.
+  context "when wide, and the frozen paths are hostile" do
+    let(:hostile) { ["PATHS", "it's.rb", "lib/$(touch pwned).rb", "lib/`touch pwned`.rb", "a\nPATHS", "-R"] }
+    let(:paths) { hostile + Array.new(Agent::Lock::Freeze::BATCH) { "lib/f#{it}.rb" } }
+    let(:body) { unthawed.to_s.lines.map(&:chomp).drop(2) }
+
+    it "quotes every file, so only the last line is the bare delimiter" do
+      expect([body.last, body[0...-1].all? { it.start_with?("'") }]).to eq(["PATHS", true])
+    end
+
+    it "keeps a file with a newline in its name on one line" do
+      expect(body).to include("'a\\x0aPATHS'")
+    end
+
+    # `printf` stands in for `chflags`, so the shell and xargs are the real
+    # ones and the arguments that reach the command can be read back.
+    it "hands xargs every file as one argument, and the shell expands none of them", :posix do
+      Dir.mktmpdir do |dir|
+        script = unthawed.to_s.lines.drop(1).join
+                         .sub("cd /srv/shop", "cd #{Shellwords.escape(dir)}")
+                         .sub("xargs chflags nouchg", "xargs printf '%s\\n'")
+        printed, status = Open3.capture2("sh", stdin_data: script)
+
+        aggregate_failures do
+          expect(status).to be_success
+          expect(printed.lines.map(&:chomp)).to eq(paths.map { it.sub("\n", "\\x0a") })
+          expect(Dir.children(dir)).to be_empty
+        end
+      end
     end
   end
 
