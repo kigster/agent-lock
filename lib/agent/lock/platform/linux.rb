@@ -23,10 +23,10 @@ module Agent
         # The link naming this process's pid namespace.
         PID_NAMESPACE = "/proc/self/ns/pid"
 
-        # @return [String, nil] the boot id, then the pid namespace when readable
+        # @return [String, nil] the boot id with the pid namespace; nil when either cannot be read
         def boot_session = remember(:boot_session) { scoped(File.read(BOOT_ID)) }
 
-        # @return [String, nil] the machine id, then the pid namespace when readable
+        # @return [String, nil] the machine id with the pid namespace; nil when either cannot be read
         def machine
           remember(:machine) do
             found = MACHINE_IDS.find { |path| File.readable?(path) && !File.read(path).strip.empty? }
@@ -36,16 +36,19 @@ module Agent
 
         private
 
+        # Without the namespace, two containers on one kernel would share a
+        # boot session, and each would ask its own process table about the
+        # other's pid and reap its live lock. Unscoped, the id says nothing.
+        #
         # @param id [String]
-        # @return [String, nil] `id/pid:[4026531836]`, or the id alone
+        # @return [String, nil] `id/pid:[4026531836]`; nil when the namespace cannot be read
         def scoped(id)
           base = id.to_s.strip
           return nil if base.empty?
 
-          namespace = File.readlink(PID_NAMESPACE)
-          "#{base}/#{namespace}"
+          "#{base}/#{File.readlink(PID_NAMESPACE)}"
         rescue SystemCallError
-          base
+          nil
         end
       end
     end

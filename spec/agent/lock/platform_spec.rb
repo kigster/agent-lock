@@ -104,13 +104,24 @@ RSpec.describe Agent::Lock::Platform do
         .to eq(["boot-1/pid:[4026531836]", "machine-1/pid:[4026531836]"])
     end
 
-    it "falls back to the dbus machine id, and to the bare id without a namespace" do
+    it "falls back to the dbus machine id" do
       allow(File).to receive(:readable?).with("/etc/machine-id").and_return(false)
       allow(File).to receive(:readable?).with("/var/lib/dbus/machine-id").and_return(true)
       allow(File).to receive(:read).with("/var/lib/dbus/machine-id").and_return("dbus-1\n")
+      allow(File).to receive(:readlink).with(described_class::PID_NAMESPACE).and_return("pid:[4026531836]")
+
+      expect(platform.machine).to eq("dbus-1/pid:[4026531836]")
+    end
+
+    # Two containers on one kernel share the boot id: unscoped, each would
+    # ask its own process table about the other's pid.
+    it "cannot tell either when the pid namespace cannot be read" do
+      allow(File).to receive(:read).with(described_class::BOOT_ID).and_return("boot-1\n")
+      allow(File).to receive(:readable?).with("/etc/machine-id").and_return(true)
+      allow(File).to receive(:read).with("/etc/machine-id").and_return("machine-1\n")
       allow(File).to receive(:readlink).and_raise(Errno::EACCES)
 
-      expect(platform.machine).to eq("dbus-1")
+      expect([platform.boot_session, platform.machine]).to eq([nil, nil])
     end
 
     it "cannot tell when nothing is there to read" do
