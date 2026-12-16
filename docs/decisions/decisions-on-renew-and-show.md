@@ -21,8 +21,10 @@ Issues [#100](https://github.com/kigster/agent-lock/issues/100) and [#102](https
 
 - `show repos` and `show repo` pick their Redis by the rule every verb follows: `-u`, then `AGENT_LOCK_REDIS_URL`, then the store the checkout recorded.
 - `Store::IndexSource.for` is that rule, shared by the CLI and by `Facade#show_repos` and `#show_repo`. It calls `Store.for` for a checkout with a marker, so `show` and `list` agree on the Redis.
+- A Redis facade passes its own `redis_url` when the call names none, so its `show_repos` and `show_repo` read the Redis its `list` reads. A file facade follows the CLI's rule.
 - A Redis named by `-u` or `AGENT_LOCK_REDIS_URL` is read wherever the command runs, in a checkout bound to the file store too: `show` lists a whole Redis, not one checkout's part of it.
 - A checkout bound to the file store, with no Redis named, is refused: `Store::Mismatch`, exit 2, `HINT: run 'alock list'`.
+- With a Redis named there, `show` prints that this checkout's locks are in the file store, on STDERR, whether the table has rows or not.
 - Outside a checkout, or in one where no lock was ever taken, `show` searches `REDIS_URL`, then the local Redis, as it did before, and writes no backend marker: a read never binds a checkout.
 - `show` takes `-u` and neither `-s` nor `--dir`.
 
