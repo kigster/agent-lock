@@ -92,9 +92,10 @@ jobs:
         run: bundle exec rubocop
 
   # docs.yml builds the YARD site on main only, so without this job a broken
-  # docs setup (a plugin that fails to load, a stale link) first shows up
-  # after the merge. --fail-on-warning also catches undocumented-reference
-  # and unresolved-link warnings.
+  # docs setup (a plugin that fails to load, a link YARD cannot resolve) first
+  # shows up after the merge. --fail-on-warning does not look at undocumented
+  # objects, and `yard stats` exits 0 either way, so the last step reads its
+  # percentage.
   docs:
     runs-on: ubuntu-latest
     name: YARD docs
@@ -109,3 +110,8 @@ jobs:
           bundler-cache: true
       - name: Build the YARD site
         run: bundle exec yard doc --fail-on-warning
+      - name: Require 100% YARD documentation
+        run: |
+          stats="$(bundle exec yard stats --list-undoc)"
+          echo "$stats"
+          echo "$stats" | grep -qx ' 100.00% documented'
