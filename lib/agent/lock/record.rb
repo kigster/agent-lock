@@ -417,15 +417,16 @@ module Agent
 
       # Whether the holder has not touched the lock for its whole limit.
       #
-      # A lock written on another machine is given {CLOCK_SKEW} on top: its
-      # timestamp is that machine's clock, compared with this one's, and a
-      # reader whose clock runs ahead would otherwise reap a live lock early.
-      # A Redis key needs no such margin, since its TTL is a duration the
-      # server counts on its own clock.
+      # Every lock is given {CLOCK_SKEW} on top. Its timestamp is the clock
+      # of whichever machine last touched it, which is not always the
+      # machine it names: the same session can renew it from another node.
+      # A reader whose clock runs ahead of that one's would otherwise reap a
+      # live lock early. A Redis key needs no such margin, since its TTL is a
+      # duration the server counts on its own clock.
       #
       # @param fallback [Integer] seconds, for a lock that states no {#ttl}
       # @return [Boolean]
-      def lapsed?(fallback) = untouched_for?(lifetime(fallback) + (same_host? ? 0 : CLOCK_SKEW))
+      def lapsed?(fallback) = untouched_for?(lifetime(fallback) + CLOCK_SKEW)
 
       # @param fallback [Integer] seconds, for a lock that states no {#ttl}
       # @return [Integer] seconds the lock lives after its last touch

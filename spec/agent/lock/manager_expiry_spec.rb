@@ -7,6 +7,7 @@ RSpec.describe Agent::Lock::Manager, type: :checkout do
 
   let(:rey) { manager_for("rey-frontend") }
   let(:limit) { Agent::Lock::Ttl::DEFAULT }
+  let(:past_limit) { limit + Agent::Lock::Record::CLOCK_SKEW + 1 }
 
   after { Agent::Lock::Platform.current = nil }
 
@@ -53,7 +54,7 @@ RSpec.describe Agent::Lock::Manager, type: :checkout do
     # which outlives the agent by days.
     it "ends a live holder's lock once it is untouched past its limit" do
       luke.acquire("workflow/**")
-      travel(limit + 1)
+      travel(past_limit)
 
       aggregate_failures do
         expect(rey.reap.map(&:scope)).to eq(["workflow/**"])
@@ -64,7 +65,7 @@ RSpec.describe Agent::Lock::Manager, type: :checkout do
     it "drops a lapsed lock with notes in it, as Redis drops its key" do
       luke.acquire("workflow/**")
       luke.note("workflow/**", "halfway")
-      travel(limit + 1)
+      travel(past_limit)
 
       expect(rey.list.records).to be_empty
     end
@@ -74,7 +75,7 @@ RSpec.describe Agent::Lock::Manager, type: :checkout do
       luke.note("workflow/**", "halfway")
       rewrite(luke) { |record| record.with(pid: dead_pid) }
       orphaned = rey.list.record.status
-      travel(limit + 1)
+      travel(past_limit)
 
       expect([orphaned, rey.list.records]).to eq([Agent::Lock::Record::ORPHANED, []])
     end
@@ -187,7 +188,7 @@ RSpec.describe Agent::Lock::Manager, type: :checkout do
       taken = named.acquire("workflow/**").record
       named.store.update(taken.with(boot_session: "an-earlier-boot"))
       kept = rey.reap
-      travel(limit + 1)
+      travel(past_limit)
 
       expect([taken.pid, kept, rey.reap.map(&:scope)]).to eq([nil, [], ["workflow/**"]])
     end
@@ -196,7 +197,7 @@ RSpec.describe Agent::Lock::Manager, type: :checkout do
       luke.acquire("workflow/**")
       rewrite(luke) { |record| record.with(**another_node, pid: dead_pid) }
       kept = rey.reap
-      travel(limit + Agent::Lock::Record::CLOCK_SKEW + 1)
+      travel(past_limit)
 
       expect([kept, rey.reap.map(&:scope)]).to eq([[], ["workflow/**"]])
     end
@@ -206,7 +207,7 @@ RSpec.describe Agent::Lock::Manager, type: :checkout do
       rewrite(luke) { |record| record.with(pid: dead_pid) }
       Agent::Lock::Platform.current = node_reading(machine: nil, boot_session: nil)
       kept = rey.reap
-      travel(limit + 1)
+      travel(past_limit)
 
       expect([kept, rey.reap.map(&:scope)]).to eq([[], ["workflow/**"]])
     end
@@ -227,7 +228,7 @@ RSpec.describe Agent::Lock::Manager, type: :checkout do
 
       it "leaves it to the default limit" do
         kept = rey.reap
-        travel(limit + 1)
+        travel(past_limit)
 
         expect([kept, rey.reap.map(&:scope)]).to eq([[], ["workflow/**"]])
       end
@@ -260,7 +261,7 @@ RSpec.describe Agent::Lock::Manager, type: :checkout do
       luke.acquire("workflow/**")
       kept = rey.reap.map(&:scope)
       held = rey.acquire("workflow/a.rb").status
-      travel(limit + 1)
+      travel(past_limit)
 
       expect([kept, held, rey.reap.map(&:scope)]).to eq([[], :held, ["workflow/**"]])
     end

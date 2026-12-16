@@ -64,7 +64,7 @@ RSpec.describe Agent::Lock::Manager, type: :checkout do
     end
 
     it "is gone once untouched past its time limit, on this host, with its holder pid alive" do
-      travel(Agent::Lock::Ttl::DEFAULT + 1)
+      travel(Agent::Lock::Ttl::DEFAULT + Agent::Lock::Record::CLOCK_SKEW + 1)
       manager_in(main, "steward").reap
 
       expect(manager_in(main, "steward").list.records).to be_empty

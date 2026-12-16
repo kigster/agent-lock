@@ -132,16 +132,18 @@ RSpec.describe Agent::Lock::Record, type: :checkout do
       written.lapsed?(3600)
     end
 
-    it "lapses a lock written here as soon as its limit has passed" do
-      expect(lapsed_after?(1)).to be(true)
+    it "keeps a lock written here through the clock skew too" do
+      expect(lapsed_after?(described_class::CLOCK_SKEW - 1)).to be(false)
     end
 
     it "gives a lock written on another machine the clock skew on top of its limit" do
       expect(lapsed_after?(described_class::CLOCK_SKEW - 1, **another_node)).to be(false)
     end
 
-    it "lapses a lock written on another machine once the skew has passed too" do
-      expect(lapsed_after?(described_class::CLOCK_SKEW + 1, **another_node)).to be(true)
+    it "lapses a lock once its limit and the skew have both passed" do
+      past = described_class::CLOCK_SKEW + 1
+
+      expect([lapsed_after?(past), lapsed_after?(past, **another_node)]).to eq([true, true])
     end
   end
 end

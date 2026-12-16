@@ -47,7 +47,7 @@ RSpec.describe Agent::Lock::Facade::Session, type: :checkout do
 
     it "lapses once untouched for its time limit" do
       plan.acquire("workflow/**", dir: checkout)
-      travel(Agent::Lock::Ttl::DEFAULT + 1)
+      travel(Agent::Lock::Ttl::DEFAULT + Agent::Lock::Record::CLOCK_SKEW + 1)
 
       expect(rey.check("workflow/**", dir: checkout).status).to eq(:free)
     end
@@ -85,7 +85,7 @@ RSpec.describe Agent::Lock::Facade::Session, type: :checkout do
     it "is gone, notes and all, when it lapses with notes in it" do
       plan.acquire("workflow/**", dir: checkout)
       plan.note("workflow/**", "halfway", dir: checkout)
-      travel(Agent::Lock::Ttl::DEFAULT + 1)
+      travel(Agent::Lock::Ttl::DEFAULT + Agent::Lock::Record::CLOCK_SKEW + 1)
 
       aggregate_failures do
         expect(rey.list(dir: checkout).records).to be_empty
