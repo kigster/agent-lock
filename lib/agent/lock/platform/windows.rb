@@ -31,9 +31,10 @@ module Agent
         def command(pid) = entry(pid)&.name
 
         # @param pid [Integer]
-        # @return [Integer, nil] nil for a process that is gone
+        # @return [Integer, nil] nil for a process that is gone, or whose
+        #   parent is gone, see {#parent}
         # @raise [Unanswerable] when the process table cannot be read
-        def parent_of(pid) = entry(pid)&.parent
+        def parent_of(pid) = parent(entry(pid))
 
         # @param pid [Integer]
         # @return [String, nil] ISO 8601, UTC, to the second; nil for a process that is gone
@@ -81,6 +82,34 @@ module Agent
         # @param pid [Integer, nil]
         # @return [ProcessEntry, nil]
         def entry(pid) = pid && processes.find { |each| each.pid == pid }
+
+        # Windows never reparents. `th32ParentProcessID` can name a parent
+        # that exited, and its pid may since belong to a stranger, which the
+        # walk up to the session would then sign the lock with. A parent is
+        # older than its child, so one that is not is somebody else.
+        #
+        # @param process [ProcessEntry, nil]
+        # @return [Integer, nil] nil when there is none, or it is not the
+        #   process that started this one; the pid as listed when the start
+        #   times cannot be read
+        def parent(process)
+          parent = process&.parent
+          return nil if parent.nil? || parent.zero?
+
+          parent if older?(parent, process.pid)
+        rescue Unanswerable
+          parent
+        end
+
+        # @param parent [Integer]
+        # @param child [Integer]
+        # @return [Boolean] false when either is gone
+        # @raise [Unanswerable] when either is listed but cannot be opened
+        def older?(parent, child)
+          born = @api.created(child)
+          before = @api.created(parent)
+          !born.nil? && !before.nil? && before <= born
+        end
 
         # @param name [Symbol]
         # @return [String, nil] the block's answer, kept for the life of the process

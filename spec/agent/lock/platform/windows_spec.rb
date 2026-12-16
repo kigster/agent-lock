@@ -78,6 +78,36 @@ RSpec.describe Agent::Lock::Platform::Windows do
     end
   end
 
+  # Windows never reparents, so the listed parent may have exited and its
+  # pid gone to a stranger, started after the child.
+  describe "the parent" do
+    let(:born) { { 4 => started - 100, 900 => started, 910 => started + 100 } }
+
+    before { allow(api).to receive(:created) { |pid| born[pid] } }
+
+    it "is the listed one when it started before the child" do
+      expect(platform.parent_of(910)).to eq(900)
+    end
+
+    it "is nobody when the listed pid started after the child" do
+      born[900] = started + 200
+
+      expect(platform.parent_of(910)).to be_nil
+    end
+
+    it "is nobody when the listed pid is gone" do
+      born.delete(900)
+
+      expect(platform.parent_of(910)).to be_nil
+    end
+
+    it "is the listed one when the start times cannot be read" do
+      allow(api).to receive(:created).and_raise(Agent::Lock::Platform::Unanswerable, "access denied")
+
+      expect(platform.parent_of(910)).to eq(900)
+    end
+  end
+
   describe "#shell?" do
     it "knows the Windows shells, in any case" do
       expect(%w[cmd.exe PowerShell.exe pwsh.exe].map { platform.shell?(it) }).to all(be(true))
