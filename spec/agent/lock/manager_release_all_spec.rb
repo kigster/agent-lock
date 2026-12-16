@@ -107,6 +107,26 @@ RSpec.describe Agent::Lock::Manager, type: :checkout do
     end
   end
 
+  # On Redis the scan reads every repository, and inside the mutex it could
+  # outlive the mutex's lease. Only the deletes need the mutex.
+  it "scans outside the store's mutex, and deletes inside it" do
+    manager = manager_in(here, "luke", parent: "parent-of-luke")
+    inside = false
+    seen = []
+    allow(manager.store).to receive(:synchronize).and_wrap_original do |synchronize, &critical|
+      synchronize.call { (inside = true) && critical.call }.tap { inside = false }
+    end
+    %i[held_anywhere delete_if_unchanged].each do |verb|
+      allow(manager.store).to(receive(verb).and_wrap_original do |call, *args|
+        seen << [verb, inside]
+        call.call(*args)
+      end)
+    end
+    manager.release_all
+
+    expect(seen.uniq).to eq([[:held_anywhere, false], [:delete_if_unchanged, true]])
+  end
+
   it "releases nothing on a dry run, and says what it would" do
     preview = manager_in(here, "luke").release_all(dry_run: true)
 

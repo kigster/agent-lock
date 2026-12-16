@@ -323,7 +323,7 @@ module Agent
           return nil if text.nil?
 
           record = Record.parse(text, key: key)
-          record && key ? record.with(id: key.split(":").last) : record
+          record && key ? record.with(id: key.split(":").last, source: text) : record
         end
 
         class << self

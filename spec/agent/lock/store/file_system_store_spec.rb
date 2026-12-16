@@ -94,12 +94,33 @@ RSpec.describe Agent::Lock::Store::FileSystemStore, type: :checkout do
   end
 
   describe "#delete_if_unchanged" do
-    it "deletes the lock, since nothing can change it under the mutex" do
-      scope = Agent::Lock::Scope.parse("workflow/**", tree: tree)
-      identity = Agent::Lock::Identity.new(env: { "AGENT_ID" => "luke-backend" })
-      record = Agent::Lock::Record.build(scope: scope, tree: tree, identity: identity, intent: "installer")
-      store.create(record)
+    let(:scope) { Agent::Lock::Scope.parse("workflow/**", tree: tree) }
+    let(:record) do
+      identity = Agent::Lock::Identity.new(env: { "AGENT_ID" => "luke" })
+      Agent::Lock::Record.build(scope: scope, tree: tree, identity: identity, intent: "installer")
+    end
 
+    before { store.create(record) }
+
+    it "deletes a lock that still reads as it was read" do
+      expect([store.delete_if_unchanged(store.find(scope)), store.find(scope)]).to eq([true, nil])
+    end
+
+    it "leaves a lock rewritten since it was read" do
+      read = store.find(scope)
+      store.update(read.note("retaken"))
+
+      expect([store.delete_if_unchanged(read), store.find(scope).intent]).to match([false, /retaken/])
+    end
+
+    it "answers false for a lock gone since it was read" do
+      read = store.find(scope)
+      store.delete(read)
+
+      expect(store.delete_if_unchanged(read)).to be(false)
+    end
+
+    it "deletes a record that carries no text to compare, as it stands" do
       expect([store.delete_if_unchanged(record), store.find(scope)]).to eq([true, nil])
     end
   end

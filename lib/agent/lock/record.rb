@@ -118,9 +118,10 @@ module Agent
       # @return [String, nil] the Redis key it was read from; nil outside the Redis store
       attr_reader :key
 
-      # @return [String, nil] the text that key held when this was read, so a
-      #   delete can be made conditional on it (Store::RedisStore#delete_if_unchanged);
-      #   nil for a record built here, and for any changed copy of one read
+      # @return [String, nil] the text this was parsed from, as its file or
+      #   Redis key held it, so a delete can be made conditional on it
+      #   (`delete_if_unchanged` on either store); nil for a record built
+      #   here, and for any changed copy of one read
       attr_reader :source
 
       class << self
@@ -190,7 +191,8 @@ module Agent
           data = YAML.safe_load(front.to_s, permitted_classes: [], aliases: false)
           return nil unless data.is_a?(Hash)
 
-          new(**data.transform_keys(&:to_sym).slice(*FIELDS), intent: body.to_s.strip, path: path, key: key)
+          fields = data.transform_keys(&:to_sym).slice(*FIELDS)
+          new(**fields, intent: body.to_s.strip, path: path, key: key, source: text)
         rescue Psych::Exception, ArgumentError
           nil
         end

@@ -10,6 +10,7 @@ RSpec.describe Agent::Lock::Manager::GivingUp, type: :checkout do
   let(:store) { Agent::Lock::Store::FileSystemStore.new(tree) }
   let(:lookup) { Agent::Lock::Manager::Lookup.new(tree, store) }
   let(:dropped) { [] }
+  let(:under) { ->(&critical) { store.synchronize(&critical) } }
   let(:drop) do
     lambda do |record|
       dropped << record.scope
@@ -54,7 +55,7 @@ RSpec.describe Agent::Lock::Manager::GivingUp, type: :checkout do
     take("docs/**", "luke")
     take("spec/**", "rey")
 
-    status, released, = giving_up.release_all
+    status, released, = giving_up.release_all(under:)
 
     expect([status, released.map(&:scope).sort, store.all.map(&:scope)])
       .to eq([:released, %w[docs/** workflow/**], ["spec/**"]])
@@ -63,7 +64,7 @@ RSpec.describe Agent::Lock::Manager::GivingUp, type: :checkout do
   it "drops nothing on a dry run" do
     take("workflow/**", "luke")
 
-    expect([giving_up.release_all(dry_run: true)[1].size, store.all.size]).to eq([1, 1])
+    expect([giving_up.release_all(dry_run: true, under:)[1].size, store.all.size]).to eq([1, 1])
   end
 
   it "breaks anybody's lock" do

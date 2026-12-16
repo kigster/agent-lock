@@ -54,21 +54,25 @@ module Agent
         # file store lives inside this repository's `.git`, so there it is this
         # repository's locks only.
         #
-        # Only this repository's mutex is held, and on Redis the scan reaches
-        # other repositories, whose verbs run under their own. So a lock is
-        # deleted only while it still reads as it did in the scan, and thawed
-        # only once it is gone: one renewed, broken or retaken in between is
-        # left alone, and counted in the message.
+        # The scan runs outside the store's mutex: on Redis it reads every
+        # repository in the server, and inside the mutex it could outlive the
+        # mutex's unrenewed lease, ending in LEASE_LOST after the work was
+        # done. Only the deletes run under `under`. Each is conditional on the
+        # text the scan read, so a lock renewed, broken or retaken in between
+        # (by this repository or, on Redis, by another one under its own mutex)
+        # is left alone, and counted in the message. A lock is thawed only
+        # once it is gone.
         #
         # @param dry_run [Boolean] report what would be released, and release nothing
+        # @param under [#call] runs its block holding the store's mutex
         # @return [Array(Symbol, Array<Record>, (String, nil))] :released, with
         #   every record it released, or would have, and a message when some
         #   changed under it
-        def release_all(dry_run: false)
+        def release_all(under:, dry_run: false)
           held = @store.held_anywhere(@identity)
           return [:released, held, nil] if dry_run
 
-          released, changed = held.partition { |record| @store.delete_if_unchanged(record) }
+          released, changed = under.call { held.partition { |record| @store.delete_if_unchanged(record) } }
           released.each { |record| Thaw.call(record) }
           [:released, released, (format(LEFT_ALONE, count: changed.size) if changed.any?)]
         end

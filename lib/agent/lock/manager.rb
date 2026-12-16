@@ -241,10 +241,11 @@ module Agent
       end
 
       # Every lock this session and its sub-agents hold: see {GivingUp#release_all}.
+      # Only the deletes hold the mutex, not the scan before them.
       #
       # @param dry_run [Boolean] report what would be released, and release nothing
       # @return [Result] :released, with every record it released, or would have
-      def release_all(dry_run: false) = exclusively { result(*giving_up.release_all(dry_run:)) }
+      def release_all(dry_run: false) = result(*giving_up.release_all(dry_run:, under: method(:exclusively)))
 
       # Take a lock from whoever holds it: see {GivingUp#break_lock}.
       #
