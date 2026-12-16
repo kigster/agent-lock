@@ -268,12 +268,24 @@ RSpec.describe Agent::Lock::Store::FileSystemStore, type: :checkout do
   # How NTFS treats a lock somebody is reading, with the reader opening it
   # as Record.read does.
   describe "a lock that is open for reading", :windows do
+    # Really waits, and counts every wait, so an example can tell a rename
+    # that went through at once from one that was refused and retried.
+    subject(:store) do
+      described_class.new(tree, sleeper: lambda { |seconds|
+        naps << seconds
+        sleep(seconds)
+      })
+    end
+
+    let(:naps) { [] }
     let(:scope) { Agent::Lock::Scope.parse("workflow/**", tree: tree) }
     let(:identity) { Agent::Lock::Identity.new(env: { "AGENT_ID" => "luke-backend" }) }
     let(:record) { Agent::Lock::Record.build(scope: scope, tree: tree, identity: identity, intent: "installer") }
-    let(:path) { store.path_for(record.id) }
 
     before { store.create(record) }
+
+    # @return [String] the lock file
+    def path = store.path_for(record.id)
 
     # Without File::SHARE_DELETE the delete is refused, rm_f swallows the
     # refusal, and release reports success with the file still there.
@@ -284,7 +296,9 @@ RSpec.describe Agent::Lock::Store::FileSystemStore, type: :checkout do
     end
 
     # MoveFileEx refuses to replace a file with any handle open on it, so
-    # the update goes through on a retry after the reader closes.
+    # the update goes through on a retry after the reader closes. If no wait
+    # is counted, Ruby renamed over the open file at once, and the comment
+    # on FileSystemStore#replace is wrong.
     it "is rewritten by an update that waits for the reader" do
       opened = Queue.new
       reader = Thread.new do
@@ -298,7 +312,10 @@ RSpec.describe Agent::Lock::Store::FileSystemStore, type: :checkout do
       store.update(record.with(intent: "renewed"))
       reader.join
 
-      expect(store.find(scope).intent).to eq("renewed")
+      aggregate_failures do
+        expect(store.find(scope).intent).to eq("renewed")
+        expect(naps).not_to be_empty
+      end
     end
   end
 
