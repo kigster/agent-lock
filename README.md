@@ -761,11 +761,12 @@ Some questions are about one directory, not about the repository: whether a lock
 | In an earlier boot of this `machine`, at this path, with this inode                | Yes: a holder killed by the reboot still has its files thawed |
 | By 4.x, or anywhere either side cannot read its boot id or the directory           | Only at this path on this host, and never thawed              |
 
-| Platform      | Boot id                                         | Device and inode         |
-| :------------ | :---------------------------------------------- | :----------------------- |
-| Linux         | `/proc/sys/kernel/random/boot_id`, no namespace | `File::Stat#dev`, `#ino` |
-| macOS         | `sysctl -n kern.bootsessionuuid`                | `File::Stat#dev`, `#ino` |
-| Anything else | none, so the path and the host decide           |                          |
+| Platform      | Boot id                                         | Device and inode                                              |
+| :------------ | :---------------------------------------------- | :------------------------------------------------------------ |
+| Linux         | `/proc/sys/kernel/random/boot_id`, no namespace | `File::Stat#dev`, `#ino`                                      |
+| macOS         | `sysctl -n kern.bootsessionuuid`                | `File::Stat#dev`, `#ino`                                      |
+| Windows       | its boot session (no pid namespaces)            | `File::Stat#dev`, `#ino`: volume serial number and file index |
+| Anything else | none, so the path and the host decide           |                                                               |
 
 Liveness is a separate question, still answered by `machine` and `boot_session` (see [A crash does not strand the tree](#a-crash-does-not-strand-the-tree)).
 
