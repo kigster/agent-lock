@@ -291,12 +291,16 @@ module Agent
       # @return [Switch] over this store, reaping and dropping as this manager does
       def switcher = Switch.new(tree, store, sweep: method(:sweep), drop: method(:drop))
 
-      # {#reap} without the mutex, for a caller already holding it.
+      # {#reap} without the mutex, for a caller already holding it. A lock
+      # that states no limit is judged by {Ttl.unstated}, never by this
+      # caller's shorter `--ttl`: that flag is the limit of the locks this
+      # manager takes, not of everybody else's.
       #
       # @return [Array<Record>] what it cleared out of the way
       def sweep
-        store.all.select { |record| record.expired?(ttl) }.map do |record|
-          record.active? && record.notes? && !record.lapsed?(ttl) ? orphan(record) : drop(record)
+        limit = Ttl.unstated(ttl)
+        store.all.select { |record| record.expired?(limit) }.map do |record|
+          record.active? && record.notes? && !record.lapsed?(limit) ? orphan(record, limit) : drop(record)
           record
         end
       end
@@ -406,11 +410,12 @@ module Agent
       # list, so the machine that froze them can still see what to thaw.
       #
       # @param record [Record]
+      # @param limit [Integer] the limit of a lock that states none, see {Ttl.unstated}
       # @return [void]
-      def orphan(record)
+      def orphan(record, limit)
         unreachable = Thaw.call(record)
         store.update(record.with(status: Record::ORPHANED, frozen_paths: unreachable,
-                                 updated_at: Time.now.utc.iso8601, ttl: record.lifetime(ttl)))
+                                 updated_at: Time.now.utc.iso8601, ttl: record.lifetime(limit)))
       end
 
       # Thawed where the lock was taken, not where this command runs: a lock

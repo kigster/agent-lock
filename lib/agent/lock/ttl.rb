@@ -69,6 +69,15 @@ module Agent
         DEFAULT
       end
 
+      # The limit a reader gives a lock that states none, one a 4.x gem
+      # wrote: {DEFAULT}, or the reader's own limit when that is longer.
+      # Never shorter: one session's `--ttl 1m` used to reap every other
+      # holder's 4.x lock untouched for a minute.
+      #
+      # @param limit [Integer] the reader's own limit, seconds
+      # @return [Integer] seconds
+      def unstated(limit) = [DEFAULT, limit].max
+
       # A file that is missing or is not YAML says nothing; a value that is
       # there and wrong is an error, raised by {.parse}.
       #

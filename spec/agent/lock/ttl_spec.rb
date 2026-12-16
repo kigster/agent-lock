@@ -29,6 +29,12 @@ RSpec.describe Agent::Lock::Ttl do
     end
   end
 
+  describe ".unstated" do
+    it "gives a lock that states no limit the default, never a reader's shorter one" do
+      expect([described_class.unstated(60), described_class.unstated(28_800)]).to eq([described_class::DEFAULT, 28_800])
+    end
+  end
+
   describe ".human" do
     it "names the largest unit that divides the limit" do
       expect([14_400, 5400, 45, 86_400].map { described_class.human(it) }).to eq(%w[4h 90m 45s 1d])

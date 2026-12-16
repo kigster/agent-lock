@@ -213,11 +213,25 @@ RSpec.describe Agent::Lock::Manager, type: :checkout do
         rewrite(luke) { |record| record.with(machine: nil, boot_session: nil, ttl: nil, pid: dead_pid) }
       end
 
-      it "leaves it to the reader's limit" do
+      it "leaves it to the default limit" do
         kept = rey.reap
         travel(limit + 1)
 
         expect([kept, rey.reap.map(&:scope)]).to eq([[], ["workflow/**"]])
+      end
+
+      it "is not reaped by a reader whose --ttl is shorter than the default" do
+        travel(120)
+
+        taken = manager_for("rey-frontend", ttl: "1m").acquire("docs/b.md").status
+
+        expect([taken, luke.list.records.map(&:scope)]).to eq([:acquired, %w[docs/b.md workflow/**]])
+      end
+
+      it "is kept as long as a reader's own longer limit" do
+        travel(limit + 60)
+
+        expect(manager_for("rey-frontend", ttl: "8h").reap).to be_empty
       end
 
       it "still releases it with release-all" do
