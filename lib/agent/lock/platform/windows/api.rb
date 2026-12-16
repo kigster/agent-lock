@@ -48,11 +48,11 @@ module Agent
             end
           end
 
-          # @return [Integer, nil] the FILETIME this machine booted at
+          # @return [Integer, nil] the FILETIME this machine booted at, see {TimeOfDay.boot}
           def boot_time
-            info = buffer(48)
-            status = call(:NtQuerySystemInformation, SYSTEM_TIME_OF_DAY_INFORMATION, info, 48, nil)
-            status.zero? ? info[0, 8].unpack1("Q<") : nil
+            info = buffer(TimeOfDay::SIZE)
+            status = call(:NtQuerySystemInformation, SYSTEM_TIME_OF_DAY_INFORMATION, info, TimeOfDay::SIZE, nil)
+            status.zero? ? TimeOfDay.boot(info[0, TimeOfDay::SIZE]) : nil
           rescue Unanswerable
             nil
           end

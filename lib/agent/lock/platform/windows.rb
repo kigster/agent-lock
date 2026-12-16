@@ -2,6 +2,7 @@
 
 require_relative "posix"
 require_relative "windows/process_entry"
+require_relative "windows/time_of_day"
 require_relative "windows/api"
 
 module Agent
