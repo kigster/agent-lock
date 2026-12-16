@@ -60,7 +60,8 @@ RSpec.describe Agent::Lock::Manager::Thaw, type: :checkout do
   def plant(**changes)
     gone = Agent::Lock::Identity.new(env: { "AGENT_ID" => "agent-gone" })
     Agent::Lock::Record.build(scope: scope, tree: tree, identity: gone, intent: "freezing the installer")
-                       .with(tree: elsewhere, frozen_paths: frozen, **changes)
+                       .with(tree: elsewhere, tree_id: Agent::Lock::Locality.of(elsewhere), frozen_paths: frozen,
+                             **changes)
                        .tap { |record| luke.store.create(record) }
   end
 

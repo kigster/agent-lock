@@ -19,7 +19,8 @@ RSpec.describe Agent::Lock::CLI do
       record = Agent::Lock::Record.build(
         scope: Agent::Lock::Scope.parse("docs/**", tree: tree), tree: tree, identity: identity, intent: "planted"
       )
-      Agent::Lock::Store.for(tree).create(record.with(id: "docs-#{branch}", branch: branch, tree: taken_in, **node))
+      Agent::Lock::Store.for(tree).create(record.with(id: "docs-#{branch}", branch: branch, tree: taken_in,
+                                                      tree_id: Agent::Lock::Locality.of(taken_in), **node))
     end
   end
 
@@ -134,7 +135,7 @@ RSpec.describe Agent::Lock::CLI do
       plant_on("feature-x", agent: "test-agent")
       plant_on(nil, agent: "test-agent")
 
-      hint = %r{no command picks it here: taken on a detached HEAD in /gone/, which is not on this machine; }
+      hint = %r{no command picks it here: taken on a detached HEAD in /gone/, which is not here; }
 
       expect(agent_lock("release docs").stderr).to match(/#{hint}it lapses at \d{4}-\S+Z/)
     end

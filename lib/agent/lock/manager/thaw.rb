@@ -16,8 +16,9 @@ module Agent
       # that neither `release` nor `break` could find anything to thaw. The
       # thaw goes to the root the record names instead.
       #
-      # Only on this host. Another machine's files cannot be reached from
-      # here, and its list must not be applied to this one: the same relative
+      # Only where that root is the very directory the lock was taken in (see
+      # Locality). Files on another filesystem cannot be reached from here,
+      # and their list must not be applied to this one: the same relative
       # path here is a different file, which may be frozen under a lock of
       # its own.
       module Thaw
@@ -41,7 +42,7 @@ module Agent
         #
         # @param record [Record]
         # @return [Array<String>] the paths still frozen because their files
-        #   are on another machine: all of them, or none
+        #   are not here: all of them, or none
         def call(record)
           home = home_of(record)
           return record.frozen_paths unless home
@@ -50,12 +51,13 @@ module Agent
           []
         end
 
-        # Being local to the checkout it names is what a record on this host
-        # is, wherever the command asking runs.
+        # Being local to the checkout it names is what a record whose files
+        # are here is, wherever the command asking runs.
         #
         # @param record [Record]
         # @return [Checkout, nil] where its files are; nil when they are on
-        #   another machine, or the record names no checkout
+        #   another filesystem, when that cannot be told, or the record names
+        #   no checkout
         def home_of(record)
           return nil if record.tree.nil?
 

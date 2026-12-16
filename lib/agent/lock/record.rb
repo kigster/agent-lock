@@ -1,5 +1,6 @@
 # frozen_string_literal: true
 
+require_relative "locality"
 require_relative "process_info"
 require_relative "scope"
 require_relative "tree"
@@ -8,7 +9,6 @@ require_relative "ttl"
 require "yaml"
 require "time"
 require "digest"
-require "socket"
 
 module Agent
   module Lock
@@ -29,7 +29,7 @@ module Agent
     class Record
       # The front-matter keys, in the order they are written. Each one is
       # also a reader on the record.
-      FIELDS = %i[id agent_id parent_agent_id scope tree repo branch worktree pid started started_at host
+      FIELDS = %i[id agent_id parent_agent_id scope tree tree_id repo branch worktree pid started started_at host
                   machine boot_session created_at updated_at ttl status frozen_paths].freeze
 
       # The status of a live claim.
@@ -72,6 +72,9 @@ module Agent
       #   @return [String] the normalized glob, relative to the tree root
       # @!attribute [r] tree
       #   @return [String] the absolute root of the checkout that took it
+      # @!attribute [r] tree_id
+      #   @return [String, nil] that root's directory, as the kernel knows it, see {Locality};
+      #     nil when it could not be read, which leaves the lock local nowhere
       # @!attribute [r] repo
       #   @return [String, nil] the repository it was taken in, see {Tree#repo}
       # @!attribute [r] branch
@@ -135,12 +138,22 @@ module Agent
           evidence = identity.evidence
           new(
             id: id_for(tree, scope), agent_id: identity.id, parent_agent_id: identity.parent_id,
-            scope: scope.to_s, tree: tree.root, repo: tree.repo, branch: tree.branch, worktree: tree.worktree?,
+            scope: scope.to_s, **checkout(tree),
             pid: evidence[:pid], started_at: evidence[:started_at], host: evidence[:host],
             machine: evidence[:machine], boot_session: evidence[:boot_session],
             created_at: Time.now.utc.iso8601, ttl: ttl, status: ACTIVE, frozen_paths: [],
             intent: escape_heading(intent)
           )
+        end
+
+        # Where a lock is taken: the checkout's path, its directory as the
+        # kernel knows it (see {Locality}), and what git says about it.
+        #
+        # @param tree [Tree]
+        # @return [Hash{Symbol => Object}] fields for {#initialize}
+        def checkout(tree)
+          { tree: tree.root, tree_id: Locality.of(tree.root), repo: tree.repo, branch: tree.branch,
+            worktree: tree.worktree? }
         end
 
         # An intent that cannot pass for notes. The body is one markdown
@@ -271,8 +284,8 @@ module Agent
       def resumed(tree:, scope:, identity:, ttl:)
         evidence = identity.evidence
         with(
-          id: self.class.id_for(tree, scope), scope: scope.to_s, tree: tree.root, repo: tree.repo,
-          branch: tree.branch, worktree: tree.worktree?, status: ACTIVE, updated_at: Time.now.utc.iso8601,
+          id: self.class.id_for(tree, scope), scope: scope.to_s, **self.class.checkout(tree),
+          status: ACTIVE, updated_at: Time.now.utc.iso8601,
           ttl: ttl, key: nil,
           agent_id: identity.id, parent_agent_id: identity.parent_id,
           pid: evidence[:pid], started: nil, started_at: evidence[:started_at], host: evidence[:host],
@@ -316,28 +329,30 @@ module Agent
       def lock_key = Tree.lock_key(repo: repo, branch: branch, root: tree, host: host)
 
       # Whether this lock is about the files a tree holds: the same repository
-      # on the same branch, from anywhere, or this very checkout on this host,
-      # whatever branch it was taken on, since switching branches does not
-      # make the files on disk somebody else's.
+      # on the same branch, from anywhere, or this very checkout, whatever
+      # branch it was taken on, since switching branches does not make the
+      # files on disk somebody else's.
       #
       # @param checkout [Tree]
       # @return [Boolean]
       def about?(checkout) = lock_key == checkout.lock_key || local_to?(checkout)
 
-      # Whether this lock was taken in this very checkout, on this host. Only
-      # then do its frozen paths name files here: the same relative path in
-      # another checkout, or on another machine, is a different file.
+      # Whether this lock was taken in this very checkout: the same directory
+      # on the same filesystem, from whichever namespace or container, see
+      # {Locality}. Only then do its frozen paths name files here: the same
+      # relative path in another checkout, or at the same path on another
+      # filesystem, is a different file.
       #
-      # @param checkout [Tree]
+      # @param checkout [Tree, #root]
       # @return [Boolean]
-      def local_to?(checkout) = tree == checkout.root && same_host?
+      def local_to?(checkout) = Locality.local?(self, checkout.root)
 
-      # Whether this lock was taken on this host in one of these checkouts,
-      # which is {#local_to?} for every worktree of a repository at once.
+      # Whether this lock was taken in one of these checkouts, which is
+      # {#local_to?} for every worktree of a repository at once.
       #
       # @param roots [Array<String>] see Tree#worktree_roots
       # @return [Boolean]
-      def taken_in?(roots) = roots.include?(tree) && same_host?
+      def taken_in?(roots) = roots.any? { |root| Locality.local?(self, root) }
 
       # Two different questions, deliberately not one.
       #
@@ -504,18 +519,6 @@ module Agent
       # @param identity [Identity]
       # @return [Boolean]
       def descendant_of?(identity) = !parent_agent_id.nil? && parent_agent_id == identity.id
-
-      # Whether the lock was taken on this machine, so the paths it names
-      # are files here. The machine id decides when both sides have one; a
-      # lock an older gem wrote has only the host name to go by.
-      #
-      # @return [Boolean]
-      def same_host?
-        here = Platform.current.machine
-        return machine == here if present?(machine) && present?(here)
-
-        host == Socket.gethostname
-      end
 
       # @param value [String, nil]
       # @return [Boolean]
