@@ -200,6 +200,26 @@ RSpec.describe Agent::Lock::Manager, type: :checkout do
       end
     end
 
+    # #4939891371: acquire named this branch's orphan, while resume took the
+    # first orphan of any branch, in whatever order the store listed them.
+    context "with another branch's orphan in this checkout, in a third case" do
+      before do
+        scope = Agent::Lock::Scope.parse("docs/Readme.md", tree: tree)
+        stray = Agent::Lock::Record.build(scope: scope, tree: tree, identity: luke.identity, intent: "elsewhere")
+        luke.store.create(stray.with(branch: "feature-x", status: Agent::Lock::Record::ORPHANED))
+      end
+
+      %i[as_listed reversed].each do |order|
+        it "resumes the work acquire reports, whichever the store lists first (#{order})" do
+          listed = ->(all) { order == :reversed ? all.call.reverse : all.call }
+          allow(rey.store).to receive(:all).and_wrap_original(&listed)
+          reported = rey.acquire("docs/readme.md").record.scope
+
+          expect([reported, rey.resume("docs/readme.md").record.scope]).to eq(["docs/README.md", "docs/README.md"])
+        end
+      end
+    end
+
     it "is a claim again once resumed, in either case" do
       rey.resume("docs/readme.md")
 

@@ -208,7 +208,7 @@ module Agent
         scope = Scope.parse(path, tree: tree)
         exclusively do
           sweep
-          record = lookup.locate(scope, prefer: :orphaned?.to_proc)
+          record = lookup.resumable(scope)
           next result(:not_found, []) if record.nil? || record.active?
 
           blocking = conflicts(scope).select { |other| other.blocks?(identity) }

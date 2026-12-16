@@ -94,6 +94,16 @@ module Agent
         # @return [Boolean] whether it belongs to this repository, see Tree#repository_of?
         def ours?(record) = tree.repository_of?(record)
 
+        # The interrupted work `resume` takes back. First the very orphan an
+        # `acquire` of the path reports, this branch's, in whatever case it
+        # was typed; only then one this checkout left on another branch. The
+        # two picked differently, so `resume` could adopt other notes than
+        # the ones `acquire` had just named.
+        #
+        # @param scope [Scope]
+        # @return [Record, nil] an orphan, or else whatever lock the path names, for the caller to refuse
+        def resumable(scope) = orphan_on_branch(scope) || locate(scope, prefer: :orphaned?.to_proc)
+
         # @param scope [Scope]
         # @return [Array<Record>] this branch's locks on the path: the scope's own, then its twin's
         def by_id(scope) = scopes(scope).filter_map { store.find(it) }
