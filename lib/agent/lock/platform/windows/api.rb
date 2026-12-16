@@ -23,11 +23,21 @@ module Agent
           # that fills a `SYSTEM_TIMEOFDAY_INFORMATION`, see {TimeOfDay}.
           SYSTEM_TIME_OF_DAY_INFORMATION = 3
 
-          # Read the 64-bit registry view, even from a 32-bit Ruby.
-          KEY_WOW64_64KEY = 0x0100
+          # `HKEY_LOCAL_MACHINE`, as the 32-bit value `RegGetValueW` sign-extends to a handle.
+          HKEY_LOCAL_MACHINE = 0x80000002
+
+          # `RegGetValueW` flag: accept only a `REG_SZ`.
+          RRF_RT_REG_SZ = 0x2
+
+          # `RegGetValueW` flag: read the 64-bit registry view, even from a 32-bit Ruby.
+          RRF_SUBKEY_WOW6464KEY = 0x10000
 
           # The key under `HKEY_LOCAL_MACHINE` that holds `MachineGuid`.
           MACHINE_KEY = "SOFTWARE\\Microsoft\\Cryptography"
+
+          # Bytes for the value: a GUID is 36 wide characters and a NUL, so
+          # this leaves room to spare.
+          GUID_BYTES = 128
 
           # @return [Array<ProcessEntry>] every process running now
           # @raise [Unanswerable] when no snapshot can be taken
@@ -70,12 +80,23 @@ module Agent
             nil
           end
 
-          # @return [String, nil] `HKLM\SOFTWARE\Microsoft\Cryptography\MachineGuid`
+          # Read through fiddle, like every other call here. `win32/registry`
+          # was one more library to load under whatever bundle the host runs,
+          # and a gem cannot declare it for Windows alone without shipping a
+          # platform gem. Had it failed to load, every Windows host would
+          # have had no machine, quietly.
+          #
+          # @return [String, nil] `HKLM\SOFTWARE\Microsoft\Cryptography\MachineGuid`;
+          #   nil when it cannot be read
           def machine_guid
-            require "win32/registry"
-            access = ::Win32::Registry::KEY_READ | KEY_WOW64_64KEY
-            ::Win32::Registry::HKEY_LOCAL_MACHINE.open(MACHINE_KEY, access) { |key| key["MachineGuid"] }
-          rescue LoadError, StandardError
+            data = buffer(GUID_BYTES)
+            size = buffer(4)
+            size[0, 4] = [GUID_BYTES].pack("L<")
+            key, value = [MACHINE_KEY, "MachineGuid"].map { WideString.encode(it) }
+            flags = RRF_RT_REG_SZ | RRF_SUBKEY_WOW6464KEY
+            status = call(:RegGetValueW, local_machine, key, value, flags, nil, data, size)
+            status.zero? ? WideString.decode(data[0, size[0, 4].unpack1("L<")]) : nil
+          rescue Unanswerable
             nil
           end
 
@@ -87,7 +108,8 @@ module Agent
             OpenProcess: ["kernel32", %i[int int int], :pointer],
             GetProcessTimes: ["kernel32", %i[pointer pointer pointer pointer pointer], :int],
             CloseHandle: ["kernel32", %i[pointer], :int],
-            NtQuerySystemInformation: ["ntdll", %i[int pointer int pointer], :int]
+            NtQuerySystemInformation: ["ntdll", %i[int pointer int pointer], :int],
+            RegGetValueW: ["advapi32", %i[pointer pointer pointer int pointer pointer pointer], :int]
           }.freeze
           private_constant :SIGNATURES
 
@@ -123,6 +145,12 @@ module Agent
 
             raise Unanswerable, "OpenProcess(#{pid}) failed with #{error}"
           end
+
+          # A predefined key is a 32-bit value sign-extended to a handle, so on
+          # 64-bit Windows `HKEY_LOCAL_MACHINE` is 0xFFFFFFFF80000002.
+          #
+          # @return [Integer] `HKEY_LOCAL_MACHINE`, as an address
+          def local_machine = HKEY_LOCAL_MACHINE - (1 << 32) + (1 << (8 * pointer_size))
 
           # @param handle [Fiddle::Pointer]
           # @return [Boolean] INVALID_HANDLE_VALUE, which is -1
