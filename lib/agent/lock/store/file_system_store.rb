@@ -122,7 +122,9 @@ module Agent
         # and `note` does not sweep: a late note reset `updated_at` and
         # revived a claim that every other session had been told was over.
         # A lock that states no limit, one a 4.x gem wrote, is left to the
-        # sweep, which judges it by the reader's limit, see Ttl.unstated.
+        # sweep, which judges it by the reader's limit, see Ttl.unstated. Its
+        # own holder can therefore still touch it past that limit if no sweep
+        # ran first: accepted, for a lock that only exists during migration.
         #
         # @param record [Record]
         # @return [Boolean] false when the lock was gone or had lapsed, and

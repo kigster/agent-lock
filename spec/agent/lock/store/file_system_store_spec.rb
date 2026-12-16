@@ -144,14 +144,14 @@ RSpec.describe Agent::Lock::Store::FileSystemStore, type: :checkout do
       before { store.create(taken) }
 
       it "refuses a late note, and leaves the lock lapsed" do
-        travel(taken.ttl + 1)
+        travel(taken.ttl + Agent::Lock::Record::CLOCK_SKEW + 1)
 
         expect([store.update(store.find(scope).note("late")), store.find(scope).to_markdown])
           .to eq([false, taken.to_markdown])
       end
 
       it "refuses a late touch" do
-        travel(taken.ttl + 1)
+        travel(taken.ttl + Agent::Lock::Record::CLOCK_SKEW + 1)
 
         expect(store.update(store.find(scope).touched(ttl: taken.ttl))).to be(false)
       end
@@ -161,6 +161,14 @@ RSpec.describe Agent::Lock::Store::FileSystemStore, type: :checkout do
 
         expect([store.update(store.find(scope).note("halfway")), store.find(scope).intent])
           .to match([true, /halfway/])
+      end
+
+      # Its updated_at is another machine's clock, which may run behind ours.
+      it "still takes a note on a lock from another machine within the clock skew" do
+        store.update(taken.with(**another_node))
+        travel(taken.ttl + Agent::Lock::Record::CLOCK_SKEW - 5)
+
+        expect(store.update(store.find(scope).note("just in time"))).to be(true)
       end
 
       it "leaves a lock that states no limit, as a 4.x gem wrote it, to the sweep" do
