@@ -14,6 +14,7 @@ Every lock now expires: four hours after its holder last touched it, on every ma
 - **`release-all` reaches every repository on a Redis store** ([#86]), and every key format any version of this gem wrote. A session that runs it from one checkout gives back its locks in every other repository on that Redis too. `-n` previews. It holds only its own repository's mutex, so it deletes a lock only while the key still holds what the scan read; one renewed, broken or retaken in between is left alone and counted on STDERR.
 - **Records gain `ttl`, `machine` and `boot_session`** ([#83], [#88]). A lock written by 4.x has none of them: it lives as long as the reader's limit, and its holder is never judged dead from here, only by time. `--json` output gains those three fields and `expires_at`.
 - **A lapsed lock is deleted, notes and all** ([#83]), as Redis deletes its key. Only a holder that provably died inside its limit leaves interrupted work behind, and that orphan lives one more limit from the moment it was orphaned.
+- **A lock written on another machine lapses 30 seconds after its limit** ([#83]), not on the dot: its timestamp is that machine's clock, and a reader whose clock runs ahead would otherwise reap a live lock early. A Redis key still expires on the server's own clock, at the limit.
 - **`AGENT_LOCK_STALE_MINUTES` only decides when a quiet lock is tagged `STALE`** ([#83]). It no longer expires a lock held on another machine: the time limit does.
 
 ### Added

@@ -42,6 +42,10 @@ module Agent
       # What fences the YAML front matter off from the body.
       SEPARATOR = "---"
 
+      # Seconds by which two machines sharing a store may disagree about the
+      # time, allowed before one reaps a lock the other wrote. See {#lapsed?}.
+      CLOCK_SKEW = 30
+
       # The heading `note` appends under.
       NOTES_HEADING = "## Progress"
 
@@ -409,9 +413,15 @@ module Agent
 
       # Whether the holder has not touched the lock for its whole limit.
       #
+      # A lock written on another machine is given {CLOCK_SKEW} on top: its
+      # timestamp is that machine's clock, compared with this one's, and a
+      # reader whose clock runs ahead would otherwise reap a live lock early.
+      # A Redis key needs no such margin, since its TTL is a duration the
+      # server counts on its own clock.
+      #
       # @param fallback [Integer] seconds, for a lock that states no {#ttl}
       # @return [Boolean]
-      def lapsed?(fallback) = untouched_for?(lifetime(fallback))
+      def lapsed?(fallback) = untouched_for?(lifetime(fallback) + (same_host? ? 0 : CLOCK_SKEW))
 
       # @param fallback [Integer] seconds, for a lock that states no {#ttl}
       # @return [Integer] seconds the lock lives after its last touch

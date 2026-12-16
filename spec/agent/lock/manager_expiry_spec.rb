@@ -184,7 +184,7 @@ RSpec.describe Agent::Lock::Manager, type: :checkout do
       luke.acquire("workflow/**")
       rewrite(luke) { |record| record.with(**another_node, pid: dead_pid) }
       kept = rey.reap
-      travel(limit + 1)
+      travel(limit + Agent::Lock::Record::CLOCK_SKEW + 1)
 
       expect([kept, rey.reap.map(&:scope)]).to eq([[], ["workflow/**"]])
     end

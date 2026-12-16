@@ -120,4 +120,28 @@ RSpec.describe Agent::Lock::Record, type: :checkout do
       end
     end
   end
+
+  # A lock's timestamp is the clock of the machine that wrote it.
+  describe "#lapsed?" do
+    # @param seconds [Integer] how far past the record's own limit to look
+    # @param node [Hash] where the record says it was written
+    # @return [Boolean]
+    def lapsed_after?(seconds, **node)
+      written = record.with(ttl: 3600, **node)
+      travel(3600 + seconds)
+      written.lapsed?(3600)
+    end
+
+    it "lapses a lock written here as soon as its limit has passed" do
+      expect(lapsed_after?(1)).to be(true)
+    end
+
+    it "gives a lock written on another machine the clock skew on top of its limit" do
+      expect(lapsed_after?(described_class::CLOCK_SKEW - 1, **another_node)).to be(false)
+    end
+
+    it "lapses a lock written on another machine once the skew has passed too" do
+      expect(lapsed_after?(described_class::CLOCK_SKEW + 1, **another_node)).to be(true)
+    end
+  end
 end
