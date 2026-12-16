@@ -36,7 +36,6 @@ Every lock now expires: four hours after its holder last touched it, on every ma
 ### Fixed
 
 - **`--dir` on a path that does not exist** prints `ERROR: alock: no such directory: <path>` and exits 2, on every command that takes it, instead of a raw `Errno::ENOENT` ([#87]).
-- **A late `note` or `renew` no longer brings back a lapsed lock on the file store** ([#91]). A lapsed file waits on disk for the next sweep, and a touch used to reset its clock; it now answers not found, as Redis does once the key has expired.
 - **A machine with no `ps`, or a `ps` that rejects the options asked (BusyBox, on Alpine), no longer reaps every lock** ([#89]). A process question the platform cannot answer reads as "cannot tell", never as "the holder is gone".
 - **Two machines with one host name no longer reap each other's locks** ([#88]), and a record with no host no longer counts as this machine's.
 - **`acquire` finds interrupted work on the path typed in another case** ([#82]), on this branch, and answers `INTERRUPTED WORK` naming it, instead of taking a second lock beside it.
@@ -258,7 +257,6 @@ First release.
 [#87]: https://github.com/kigster/agent-lock/issues/87
 [#88]: https://github.com/kigster/agent-lock/issues/88
 [#89]: https://github.com/kigster/agent-lock/issues/89
-[#91]: https://github.com/kigster/agent-lock/pull/91
 [2.1.0]: https://github.com/kigster/agent-lock/compare/v2.0.1...v2.1.0
 [3.0.0]: https://github.com/kigster/agent-lock/compare/v2.1.0...v3.0.0
 [3.1.0]: https://github.com/kigster/agent-lock/compare/v3.0.0...v3.1.0
