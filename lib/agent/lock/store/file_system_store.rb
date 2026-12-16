@@ -157,7 +157,7 @@ module Agent
         end
 
         # `rm_f` swallows its own failure. On Windows a delete succeeds while
-        # a reader has the file open only because {Record.read} opens it with
+        # a reader has the file open only because {Record.contents} opens it with
         # `File::SHARE_DELETE`; without it, a `release` that raced a `list`
         # reported success and left the lock behind.
         #
@@ -182,7 +182,7 @@ module Agent
         # @return [Boolean] false when the file changed or went away since the read
         def delete_if_unchanged(record)
           path = record.path || path_for(record.id)
-          return false unless record.source.nil? || File.read(path) == record.source
+          return false unless record.source.nil? || Record.contents(path) == record.source
 
           File.delete(path)
           true
@@ -229,7 +229,7 @@ module Agent
         # outside the mutex, so a holder's `renew` or `note` failed whenever
         # somebody listed, and a renew that fails lets a live lock lapse.
         # Readers hold a lock for a moment, so the retry here is what gets
-        # the rename through; `File::SHARE_DELETE` in {Record.read} does not
+        # the rename through; `File::SHARE_DELETE` in {Record.contents} does not
         # help it, see there. POSIX replaces an open file without complaint,
         # so an EACCES there is a real one and is raised at once.
         #

@@ -291,7 +291,8 @@ RSpec.describe Agent::Lock::Store::FileSystemStore, type: :checkout do
   end
 
   # How NTFS treats a lock somebody is reading, with the reader opening it
-  # as Record.read does.
+  # as Record.contents does: in binary mode, the only one in which Ruby on
+  # Windows passes the share flags on.
   describe "a lock that is open for reading", :windows do
     # Really waits, and counts every wait, so an example can tell a rename
     # that went through at once from one that was refused and retried.
@@ -315,7 +316,7 @@ RSpec.describe Agent::Lock::Store::FileSystemStore, type: :checkout do
     # Without File::SHARE_DELETE the delete is refused, rm_f swallows the
     # refusal, and release reports success with the file still there.
     it "is deleted by a release, once the reader lets go" do
-      File.open(path, flags: File::SHARE_DELETE) { store.delete(record) }
+      File.open(path, "rb", flags: File::SHARE_DELETE) { store.delete(record) }
 
       expect(File.exist?(path)).to be(false)
     end
@@ -327,7 +328,7 @@ RSpec.describe Agent::Lock::Store::FileSystemStore, type: :checkout do
     it "is rewritten by an update that waits for the reader" do
       opened = Queue.new
       reader = Thread.new do
-        File.open(path, flags: File::SHARE_DELETE) do
+        File.open(path, "rb", flags: File::SHARE_DELETE) do
           opened << true
           sleep 0.05
         end

@@ -171,23 +171,34 @@ module Agent
           "#{scope.slug}-#{digest}"
         end
 
-        # Opened with `File::SHARE_DELETE`, which is 0 on POSIX. On Windows a
-        # handle opened without it makes a delete of the file fail, and
-        # FileSystemStore#delete swallows that failure, so a `release` that
-        # raced this read reported success and left the lock behind. It does
-        # not let a rename replace the file: Windows refuses that while any
-        # handle is open, and FileSystemStore#update waits it out instead.
-        #
         # An EACCES is not rescued: nil reads as "no lock", and `check` would
         # report a held scope as free. A failed read fails loudly instead.
         #
         # @param path [String]
         # @return [Record, nil] nil for a file this gem did not write
         def read(path)
-          parse(File.read(path, flags: File::SHARE_DELETE), path: path)
+          parse(contents(path), path: path)
         rescue Errno::ENOENT, Errno::EISDIR
           nil
         end
+
+        # A lock file's text, opened with `File::SHARE_DELETE` (0 on POSIX).
+        # On Windows a handle opened without it makes a delete of the file
+        # fail, and FileSystemStore#delete swallows that failure, so a
+        # `release` that raced this read reported success and left the lock
+        # behind. It does not let a rename replace the file: Windows refuses
+        # that while any handle is open, and FileSystemStore#update waits it
+        # out instead.
+        #
+        # In binary mode, because Ruby on Windows passes the share flags to
+        # `CreateFileW` only for a binary open; a text-mode open goes through
+        # `_wopen`, which takes none, and the flag was silently dropped. The
+        # store writes in binary mode too, so there is no CRLF to translate.
+        #
+        # @param path [String]
+        # @return [String] UTF-8
+        # @raise [Errno::ENOENT, Errno::EISDIR] when there is no such file
+        def contents(path) = File.read(path, mode: "rb:UTF-8", flags: File::SHARE_DELETE)
 
         # A lock any version of this gem wrote: one that predates a field
         # reads it as nil, and is still matched by its holder.

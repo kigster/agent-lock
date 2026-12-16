@@ -146,4 +146,19 @@ RSpec.describe Agent::Lock::Record, type: :checkout do
       expect([lapsed_after?(past), lapsed_after?(past, **another_node)]).to eq([true, true])
     end
   end
+
+  # Read in binary mode, so that Windows passes FILE_SHARE_DELETE on, but
+  # still as UTF-8, so an intent that is not ASCII reads back as written.
+  describe ".contents" do
+    let(:path) { File.join(checkout, "lock.md") }
+
+    before { File.binwrite(path, built("réécrire l'installeur").to_markdown) }
+
+    it "is UTF-8 text, the same as the document written" do
+      text = described_class.contents(path)
+
+      expect([text.encoding, text.valid_encoding?, described_class.read(path).intent])
+        .to eq([Encoding::UTF_8, true, "réécrire l'installeur"])
+    end
+  end
 end
