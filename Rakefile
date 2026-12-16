@@ -15,18 +15,34 @@ task :clean do
   shell("rm -rf pkg/ tmp/ coverage/ doc/ .yardoc/")
 end
 
+# `clean` is a prerequisite here only: `gem install pkg/*` would otherwise pick
+# up the .gem of every earlier build. Nothing else needs pkg/ emptied.
 desc "Build the gem locally into pkg/"
-task gem: [:build] do
+task gem: %i[clean build] do
   shell("gem install pkg/*")
 end
 
-desc "Set permissions on all files so that users can read them"
-task permissions: [:clean] do
-  # One traversal replaces a six-level glob chain that printed "No such file
-  # or directory" for every level this project does not have, skipped dotfiles
-  # entirely, and silently stopped at depth six. .git is pruned — its objects
-  # have no business being group-readable.
-  shell("find . -path ./.git -prune -o -type d -exec chmod o+rx,g+rx {} + -o -type f -exec chmod o+r,g+r {} +")
+desc "Make the gem's own files, and their directories, readable by other users"
+task :permissions do
+  # Scoped to the files the gem packs, not the whole checkout: an untracked
+  # .env or .claude/settings.local.json must keep the mode it has. There is
+  # no `clean` prerequisite, so doc/ and coverage/ survive a publish. Each
+  # directory from the file up to the repo root gets o+rx,g+rx, so a reader
+  # can reach every packed file.
+  root = __dir__
+  packed = Gem::Specification.load(File.join(root, "agent-lock.gemspec")).files
+  directories = packed.flat_map do |file|
+    parts = File.dirname(file).split("/")
+    parts.each_index.map { |index| parts[0..index].join("/") }
+  end.uniq
+
+  add_read_bits = lambda do |relative_path, bits|
+    absolute_path = File.join(root, relative_path)
+    File.chmod((File.stat(absolute_path).mode & 0o7777) | bits, absolute_path)
+  end
+
+  packed.each { |file| add_read_bits.call(file, 0o044) }
+  directories.each { |directory| add_read_bits.call(directory, 0o055) }
 end
 
 desc "Build the gem and set the permissions"
