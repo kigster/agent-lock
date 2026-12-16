@@ -43,7 +43,7 @@ The store a checkout recorded wins over steps 1 and 2: naming the other one, wit
 
 As discussed above, `alock` uses Redis when one answers and the file store inside `.git` otherwise, and the first call in a checkout records that choice. The caller can choose instead, and should whenever somebody else chose first:
 
-- **You were given a strategy or a Redis URL** (by your orchestrator, a dispatcher, or your instructions): pass it on every `alock` call that reads or writes locks (`acquire`, `release`, `release-all`, `check`, `list`, `mine`, `note`, `renew`, `resume`, `break`), not only `acquire`. The checkout records the backend but not the Redis URL: a bare call after a `-u` one reads another store, and `renew` there answers `Renewed 0 lock(s).` with exit 0 while your locks lapse. `whoami` and `version` take neither flag. `-s redis` or `-s filesystem` names the store; `-u <url>` names the one Redis to use and implies `-s redis`.
+- **You were given a strategy or a Redis URL** (by your orchestrator, a dispatcher, or your instructions): pass it on every `alock` call that reads or writes locks (`acquire`, `release`, `release-all`, `check`, `list`, `mine`, `note`, `renew`, `resume`, `break`), not only `acquire`. The checkout records the backend but not the Redis URL: a bare call after a `-u` one reads another store, where a bare `renew` finds none of your locks and exits 1. `whoami` and `version` take neither flag. `-s redis` or `-s filesystem` names the store; `-u <url>` names the one Redis to use and implies `-s redis`. `show repos` and `show repo` take `-u` alone: they read the Redis that `-u` or `AGENT_LOCK_REDIS_URL` names, else the one this checkout's locks are in. With neither set, they exit 2 in a checkout bound to the file store, where `alock list` prints the locks.
 
 - **`AGENT_LOCK_REDIS_URL` is already set in your environment:** it means the same as `-u` on every call, so pass no flag and do not unset or change it.
 
@@ -78,7 +78,7 @@ A dispatcher (OpenLanes, or any harness) may start you with `AGENT_ID`, `AGENT_P
 
 ## Every lock expires
 
-A lock lives **4 hours after you last touched it**, whether or not your process is still running. Another limit comes from `--ttl` (`90m`, `4h`), else `AGENT_LOCK_TTL_SECONDS`, else `agent_lock.ttl` in `.openlanes.yml`, in that order; the minimum is 60 seconds, and `0` or "forever" is refused. Acquiring the scope again, `alock note` and `alock renew` each start the clock over. Working on one scope for hours: run `alock renew <scope>` well inside the limit (`alock renew` alone renews all of yours), or the scope is free for the next agent while you are still writing. `renew` touches only locks signed with your own name, never a sub-agent's: each sub-agent renews its own. To confirm a lock is still held, use `renew <scope>`: it answers `NOT LOCKED` (exit 1) when the lock is gone, while a bare `renew` exits 0 even when it renewed nothing.
+A lock lives **4 hours after you last touched it**, whether or not your process is still running. Another limit comes from `--ttl` (`90m`, `4h`), else `AGENT_LOCK_TTL_SECONDS`, else `agent_lock.ttl` in `.openlanes.yml`, in that order; the minimum is 60 seconds, and `0` or "forever" is refused. Acquiring the scope again, `alock note` and `alock renew` each start the clock over. Working on one scope for hours: run `alock renew <scope>` well inside the limit (`alock renew` alone renews all of yours), or the scope is free for the next agent while you are still writing. `renew` touches only locks signed with your own name, never a sub-agent's: each sub-agent renews its own. Both forms exit 1 when they renew nothing: `renew <scope>` answers `NOT LOCKED <scope>` when that lock is gone, and a bare `renew` answers `NOT LOCKED: <you> holds no lock in the store <store>` when none of yours is there. Exit 0 means every lock it names was renewed.
 
 ## Recipe
 
@@ -118,7 +118,9 @@ Make sure to quote globs.
 | `ERROR: alock: ...`                      | 2    | The command could not run: empty scope, a path outside the tree, a store mismatch, a Redis that did not answer, a time limit that is not a duration of 60 seconds or more (`--ttl`, `AGENT_LOCK_TTL_SECONDS`, `agent_lock.ttl`, or a word such as `forever`) |
 | `ERROR: alock: --enforce needs macOS ...` | 2   | `--enforce` works on macOS only. Acquire without it |
 | `ERROR: alock: --enforce needs this checkout's boot id and inode ...` | 2 | macOS only: they cannot be read, so the frozen files could never be thawed. Acquire without `--enforce` |
-| `NOT LOCKED <scope>`                     | 1    | From `renew <scope>`, `note`: you hold no lock there, or it lapsed. `acquire` it again |
+| `NOT LOCKED <scope>` from `renew <scope>` or `note` | 1 | You hold no lock there, or it lapsed. `acquire` it again before writing |
+| `NOT LOCKED: <you> holds no lock in the store ...` from a bare `renew` | 1 | None of yours is in that store. Wrong store: run it again with the `-u` or `-s` you acquired with. Right store: they lapsed, so `acquire` each scope again before writing |
+| `NOT LOCKED <scope>` from `release` or `break` | 1 | Nothing was there to give back or take: it lapsed, was broken, or is in another store. Nothing to undo; if you believed you held it, check that your store flags match the ones you acquired with |
 | `HINT: run 'alock ...'` under an error   | 2    | The command that gets past it. `switch-backend` moves every agent in the checkout: ask the human first |
 
 ## Common mistakes
@@ -133,4 +135,4 @@ Make sure to quote globs.
 
 `release-all` on Redis releases your locks (and your sub-agents') in every repository on that Redis, under every key format any version wrote; `-n` previews. On the file store it covers this repository only. For a lock it deleted but could not thaw, it prints a STDERR line naming the paths and `chflags -R nouchg <dir>`: report it to the human, and do not run `chflags` yourself.
 
-Needs `agent-lock` 5.0.0 or later (`alock version`) for the time limit, `renew`, `--branch` on `break` and `release`, and `release-all` across repositories; the store flags, `AGENT_LOCK_REDIS_URL` and an empty `AGENT_PARENT_ID` meaning "no parent" need 4.0.0. Run `alock <command> --help` for flags.
+Needs `agent-lock` 5.0.1 or later (`alock version`) for a bare `renew` that exits 1 on nothing renewed, and for `show` reading the checkout's store; 5.0.0 for the time limit, `renew`, `--branch` on `break` and `release`, and `release-all` across repositories; the store flags, `AGENT_LOCK_REDIS_URL` and an empty `AGENT_PARENT_ID` meaning "no parent" need 4.0.0. Run `alock <command> --help` for flags.

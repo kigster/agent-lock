@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require_relative "../freeze"
+require_relative "../grammar"
 
 module Agent
   module Lock
@@ -92,7 +93,7 @@ module Agent
           missed = wanted.size - frozen.size
           return nil if missed.zero?
 
-          "could not freeze #{missed} of #{wanted.size} file(s); the lock still stands"
+          "could not freeze #{missed} of #{Grammar.counted(wanted.size, "file")}; the lock still stands"
         end
       end
     end

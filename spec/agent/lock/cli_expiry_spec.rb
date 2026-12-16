@@ -34,7 +34,34 @@ RSpec.describe Agent::Lock::CLI do
       aggregate_failures do
         expect(command.exit_status).to eq(0)
         expect(command.stdout).to match(%r{RENEWED workflow/\*\*  \(expires \S+Z, 2h after a touch\)})
-        expect(command.stdout).to include("Renewed 2 lock(s).")
+        expect(command.stdout).to include("Renewed 2 locks.")
+      end
+    end
+
+    it "renews one lock in the singular" do
+      agent_lock("acquire workflow")
+
+      command = agent_lock("renew")
+
+      expect([command.exit_status, command.stdout]).to match([0, /^Renewed 1 lock\.$/])
+    end
+
+    # A bare renew in a store the session never wrote to used to say
+    # "Renewed 0 lock(s)." and exit 0, while the real locks lapsed elsewhere.
+    it "exits 1 when it renews nothing, naming the store and the likely causes" do
+      set_environment_variable("AGENT_ID", "other")
+      agent_lock("acquire workflow")
+      set_environment_variable("AGENT_ID", "test-agent")
+
+      command = agent_lock("renew")
+
+      aggregate_failures do
+        expect(command.exit_status).to eq(1)
+        expect(command.stdout).to be_empty
+        expect(command.stderr.lines.first)
+          .to match(/\ANOT LOCKED: test-agent holds no lock in the store \S.*, so nothing was renewed$/)
+        expect(command.stderr).to include("HINT: wrong store? Pass the -u or -s your locks were taken with")
+        expect(command.stderr).to include("Then they lapsed: acquire them again")
       end
     end
 

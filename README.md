@@ -164,7 +164,7 @@ A Ruby process can also hold more than one locker, for example one per checkout,
 
 #### Mapping `alock` Commands to Ruby API
 
-The same commands that are available when you run `alock -h` become methods on an instance of the class `Agent::Lock::Facade`, and run within your process, so no Ruby process is started per call. Each returns the `Manager::Result` (`status`, `records`, `record`). Where the command would print a refusal, the method raises `Agent::Lock::Refused`: the message says who holds the scope, and `result` is the `Manager::Result` behind it. Releasing, breaking or resuming a free scope is not a refusal: it returns `:not_found`, although the command exits 1. Renewing one is: `renew` raises.
+The same commands that are available when you run `alock -h` become methods on an instance of the class `Agent::Lock::Facade`, and run within your process, so no Ruby process is started per call. Each returns the `Manager::Result` (`status`, `records`, `record`). Where the command would print a refusal, the method raises `Agent::Lock::Refused`: the message says who holds the scope, and `result` is the `Manager::Result` behind it. Releasing, breaking or resuming a free scope is not a refusal: it returns `:not_found`, although the command exits 1. Renewing one is: `renew` raises. A `renew` with no scope that finds none of yours returns `:none_held`, whose `code` is 1, the exit the command gives.
 
 #### Types of Locks
 
@@ -273,7 +273,7 @@ locks.acquire("lib/billing/a.rb", agent_id: "luke-backend")  # its parent is pla
 
 #### Method reference
 
-Every lock method takes `dir:`, `agent_id:`, `parent_id:`, `stale_minutes:`, `session_name:` and `ttl:`, overriding the facade's defaults for that call; any other keyword raises `ArgumentError`, through `#async` too. `check`, `list`, `mine`, `release`, `release_all`, `resume`, `whoami`, `skills_path`, `skills_install` and `version` take the same arguments as the command. `show_repos` and `show_repo` read Redis only (`redis_url:` names which one) and return the rows the CLI prints. `break` is `break_lock`, and takes `branch:`, as `release` does: both return the result, `:not_found` included, and raise `Refused` on `:ambiguous`, when several branches hold the path and `branch:` names none. `renew(scope = nil)` starts the clock over on one lock or on all of yours, and raises `Refused` on `:not_found` too, since there was nothing to keep alive. `release_all` takes `dry_run:`. `acquire` takes `enforce:` and `allow_wide:`. `skills_install` takes `into:`, `agent:` (the `--for` flag) and `overwrite:`. `whoami` returns the `Identity` the lock would be signed with.
+Every lock method takes `dir:`, `agent_id:`, `parent_id:`, `stale_minutes:`, `session_name:` and `ttl:`, overriding the facade's defaults for that call; any other keyword raises `ArgumentError`, through `#async` too. `check`, `list`, `mine`, `release`, `release_all`, `resume`, `whoami`, `skills_path`, `skills_install` and `version` take the same arguments as the command. `show_repos` and `show_repo` read Redis only and return the rows the CLI prints. They read `redis_url:` when a call passes it, else, on a Redis facade, the facade's own Redis, the one `list` reads. A file facade reads the Redis `alock show` would: `AGENT_LOCK_REDIS_URL`, then the store the checkout `dir:` (the current directory by default) recorded, raising `Store::Mismatch` in a checkout bound to the file store. `break` is `break_lock`, and takes `branch:`, as `release` does: both return the result, `:not_found` included, and raise `Refused` on `:ambiguous`, when several branches hold the path and `branch:` names none. `renew(scope = nil)` starts the clock over on one lock or on all of yours, and raises `Refused` on `:not_found` too, since there was nothing to keep alive. With no scope and none of yours in the store, it returns `:none_held` rather than raising: check `status` or `code`. `release_all` takes `dry_run:`. `acquire` takes `enforce:` and `allow_wide:`. `skills_install` takes `into:`, `agent:` (the `--for` flag) and `overwrite:`. `whoami` returns the `Identity` the lock would be signed with.
 
 ## A Ruby dispatcher and its `alock` agents
 
@@ -579,7 +579,7 @@ A lock ends at its time limit after its holder last touched it, on every machine
 
 - acquiring a scope you already hold (`ALREADY YOURS`),
 - `alock note`,
-- `alock renew [scope]`, which renews one lock, or every lock you signed in this repository when no scope is given. A sub-agent's locks are its own to renew.
+- `alock renew [scope]`, which renews one lock, or every lock you signed in this repository when no scope is given. A sub-agent's locks are its own to renew. A bare `renew` that finds none of yours in this store exits 1 with `NOT LOCKED: <you> holds no lock in the store <store>, so nothing was renewed`: either it reached another store than the one your locks are in (pass the `-u` or `-s` you took them with), or they lapsed already.
 
 The limit is settled in this order: `--ttl` on `acquire`, `resume` or `renew` (`ttl:` from Ruby), then `AGENT_LOCK_TTL_SECONDS`, then `agent_lock.ttl` in the checkout's `.openlanes.yml`, then 4 hours. A duration is seconds (`14400`) or a count with `s`, `m`, `h` or `d` (`90m`, `4h`). The minimum is one minute; `0`, `none` and anything shorter are refused, because a lock that never expires strands the tree when its holder is lost on another machine.
 
@@ -597,7 +597,7 @@ A lock past its limit is deleted, notes and all. On Redis its key carries what i
 
 When this branch has no lock on the path, `break` breaks the lock on it that `list` shows on another branch of the repository (a worktree removed since, say), and prints that lock's branch and host. When several branches hold the path it breaks nothing, lists them, and asks for one: `alock break 'lib/**' --branch feature-x`. `release` does the same, but only for a lock of your own, and its hint says `alock release ... --branch`. A lock taken on a detached HEAD has no branch to name: the hint points at the checkout that took it instead, `--dir <path>`. When that checkout is not here (removed since, or on another filesystem), no command picks the lock out of several: the hint says so, and when it lapses at its time limit.
 
-`alock list` prints this repository only. The columns are the namespace, the holder, the scope, the status (`active`, `stale`, `interrupted`), and how long the lock has been held. Progress notes stay out of that table unless you pass `--notes`, which prints them on the row underneath. The namespace is the Redis label either way. When the locks are in the file store, the line above the table says so: `show repos` and `show repo` read Redis and will not list them.
+`alock list` prints this repository only. The columns are the namespace, the holder, the scope, the status (`active`, `stale`, `interrupted`), and how long the lock has been held. Progress notes stay out of that table unless you pass `--notes`, which prints them on the row underneath. The namespace is the Redis label either way. When the locks are in the file store, the line above the table says so: `show repos` and `show repo` read Redis only, and in that checkout they exit 2 unless `-u` or `AGENT_LOCK_REDIS_URL` names a Redis to read, and then say on STDERR, beside whatever that Redis holds, that this checkout's locks are in the file store.
 
 ```
 $ alock list
@@ -624,10 +624,10 @@ $ alock list
 | `note <scope> <text>`      | Append a timestamped progress note to your lock         | you do not hold it                                |
 | `resume <scope>`           | Take back work a crash or reboot interrupted            | there is nothing to resume, or it was re-claimed  |
 | `break <scope>`            | Take a lock from its holder, even a live one; `--branch` picks one when several branches hold it | nothing is locked there, or several branches hold it |
-| `renew [scope]`            | Start the clock over on one of your locks, or all of them | it is not yours, or nothing is locked there       |
+| `renew [scope]`            | Start the clock over on one of your locks, or all of them | it is not yours, or nothing is locked there; with no scope, you hold none in this store |
 | `list` (`ls`)              | Every lock in this repository, live and interrupted     | never                                             |
-| `show repos`               | Redis: repositories, lock counts, and the memory used   | never (exit 2 when Redis does not answer)         |
-| `show repo [owner/name]`   | Redis: that repository's locks, and how to break one (`host/owner/name` off GitHub), with the name in any case. Without a name, the origin remote of the checkout you are in | never (exit 2 when Redis does not answer)         |
+| `show repos`               | Redis: repositories, lock counts, and the memory used. Reads the Redis `-u` or `AGENT_LOCK_REDIS_URL` names, else the one this checkout's locks are in; outside a checkout, or in one where no lock was ever taken, `REDIS_URL` or the local Redis | never (exit 2 when Redis does not answer, or when this checkout's locks are in the file store and no Redis is named) |
+| `show repo [owner/name]`   | Redis: that repository's locks, and how to break one (`host/owner/name` off GitHub), with the name in any case. Without a name, the origin remote of the checkout you are in. Reads the same Redis as `show repos` | never (exit 2 as for `show repos`)         |
 | `mine`                     | Locks held by this session and its sub-agents           | never                                             |
 | `release-all`              | Release all of those; on Redis in every repository and every key format, `-n` to preview | never                                             |
 | `switch-backend <store>`   | Bind this checkout to `redis` or `filesystem`           | the old store still holds this checkout's locks   |
@@ -643,9 +643,9 @@ Flags:
 
 | Flag           | Where                                                              | Does                                                       |
 | :------------- | :----------------------------------------------------------------- | :--------------------------------------------------------- |
-| `--dir PATH`   | every command that reads locks (not `whoami`, `skills`, `version`) | Act on the checkout that contains `PATH`                   |
+| `--dir PATH`   | every command that reads locks (not `show`, `whoami`, `skills`, `version`) | Act on the checkout that contains `PATH`                   |
 | `-s`, `--locking-strategy redis\|filesystem` | the same commands | Use that store, instead of `AGENT_LOCK_BACKEND` or whichever answers first |
-| `-u`, `--redis-url URL` | the same commands | Use that one Redis, with no fallback. Implies `--locking-strategy redis` |
+| `-u`, `--redis-url URL` | the same commands, and `show` | Use that one Redis, with no fallback. Implies `--locking-strategy redis`. `show` reads it wherever you run it |
 | `--json`       | `check`, `list`, `mine`, `whoami`                                  | Machine-readable output                                    |
 | `--enforce`    | `acquire`                                                          | Also freeze the matched files (macOS)                      |
 | `--allow-wide` | `acquire`                                                          | Let `--enforce` freeze more than 500 files                 |
@@ -831,11 +831,11 @@ alock acquire "config/credentials/**" "keys must not move during the migration" 
 >
 > A lock that lapses at its time limit is thawed by the next `alock` command run in that checkout, which reaps it. On Redis its key outlives the lock by a day for that reason: the record is the only list of what to thaw. A lock gone without a thaw (its key deleted by hand, a store switched with `--discard-locks` from a Redis that did not answer, or a reap run on another machine) leaves its files frozen. Clear them by hand: `chflags -R nouchg <dir>`.
 
-## Upgrading to 4.0.0
+## Upgrade history: 3.1.0 to 4.0.0
 
-What changes for a caller coming from 3.1.0:
+What 4.0.0 changed for a caller coming from 3.1.0. A host still on 3.x makes this move and the 5.0.0 one, which the warning at the top of this page and the CHANGELOG's "Upgrading from 4.0.0" describe.
 
-| Before | In 4.0.0 |
+| In 3.1.0 | Since 4.0.0 |
 | :----- | :------- |
 | `alock acquire --enforce --force` | `--allow-wide` |
 | `alock skills install --force` or `-f` | `--overwrite` |

@@ -30,10 +30,11 @@ module Agent
 
         # @param scope [Scope, nil] one lock; nil for every lock the session signed
         # @return [Array(Symbol, Array<Record>)] :renewed with the records as
-        #   written, :not_found, :interrupted for an orphan, or :refused for
-        #   somebody else's lock
+        #   written, :not_found, :interrupted for an orphan, :refused for
+        #   somebody else's lock, or :none_held when `scope` is nil and the
+        #   session has nothing in this store to renew
         def renew(scope)
-          return [:renewed, touch(own)] if scope.nil?
+          return renew_own if scope.nil?
 
           record = @lookup.locate(scope, prefer: ->(found) { found.signed_by?(@identity) })
           return [:not_found, []] if record.nil?
@@ -84,6 +85,19 @@ module Agent
         end
 
         private
+
+        # Renewing nothing is not a success. A bare `renew` sent to a store
+        # the session never wrote to (another Redis, a `-u` left off) found
+        # nothing, said `Renewed 0 lock(s).`, exited 0, and the locks it was
+        # meant to keep alive lapsed in the store it never reached.
+        #
+        # @return [Array(Symbol, Array<Record>)] :renewed with the records as
+        #   written, or :none_held when there were none, or none survived
+        #   until the write
+        def renew_own
+          touched = touch(own)
+          touched.any? ? [:renewed, touched] : [:none_held, []]
+        end
 
         # @return [Array<Record>] the live locks this session signed, on every
         #   branch of this repository, see Tree#repository_of?

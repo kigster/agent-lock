@@ -132,6 +132,21 @@ RSpec.describe Agent::Lock::Manager, type: :checkout do
       expect(luke.renew.records).to be_empty
     end
 
+    # Renewing nothing is what a bare renew in the wrong store looks like.
+    it "says none held, and exits 1, when the session holds nothing here to renew" do
+      rey.acquire("workflow/**")
+
+      result = luke.renew
+
+      expect([result.status, result.records, result.code]).to eq([:none_held, [], 1])
+    end
+
+    it "exits 0 for a bare renew that renewed one lock" do
+      luke.acquire("workflow/**")
+
+      expect([luke.renew.status, luke.renew.code]).to eq([:renewed, 0])
+    end
+
     it "says not found, refused, or interrupted" do
       rey.acquire("workflow/a.rb")
       luke.acquire("workflow/b.rb")
@@ -160,8 +175,8 @@ RSpec.describe Agent::Lock::Manager, type: :checkout do
       expect([luke.renew("workflow/**").status, luke.store.all]).to eq([:not_found, []])
     end
 
-    it "is left out of a renew of every lock" do
-      expect(luke.renew.records).to be_empty
+    it "is left out of a renew of every lock, which then renewed nothing" do
+      expect([luke.renew.status, luke.renew.records]).to eq([:none_held, []])
     end
 
     it "stays gone after a note, which says it is not locked" do

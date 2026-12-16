@@ -5,6 +5,7 @@
 require_relative "lock/version"
 require_relative "lock/error"
 require_relative "lock/text"
+require_relative "lock/grammar"
 
 # The namespace this gem lives in. It defines nothing of its own.
 module Agent
@@ -29,6 +30,7 @@ require_relative "lock/store"
 require_relative "lock/store/file_system_store"
 require_relative "lock/store/redis_store"
 require_relative "lock/store/redis_index"
+require_relative "lock/store/index_source"
 require_relative "lock/manager"
 require_relative "lock/facade"
 require_relative "lock/launcher"

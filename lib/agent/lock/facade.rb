@@ -5,6 +5,7 @@ require_relative "facade/session"
 require_relative "facade/refusal"
 require_relative "facade/memo"
 require_relative "facade/async"
+require_relative "store/index_source"
 
 module Agent
   # {Facade} and the process-wide facades {.local} and {.distributed}.
@@ -25,8 +26,9 @@ module Agent
     # A lock method returns the {Manager::Result} on success. Where the CLI
     # would print a refusal on stderr, it raises {Refused}, whose `result` is
     # the same {Manager::Result}. `:not_found` from {#release},
-    # {#break_lock} and {#resume} is returned, although the CLI exits 1 on
-    # it: nothing was there, so nothing was refused.
+    # {#break_lock} and {#resume}, and `:none_held` from a {#renew} with no
+    # scope, are returned, although the CLI exits 1 on them: nothing was
+    # there, so nothing was refused. Check the status, or `code`, which is 1.
     #
     # Every lock method also takes these keywords, which override the
     # facade's defaults for that one call:
@@ -240,8 +242,12 @@ module Agent
       # @param scope [String, nil] one lock; nil renews every lock this holder signed here
       # @param session [Hash] `dir:`, `agent_id:`, `parent_id:`, `stale_minutes:`,
       #   `ttl:`, `session_name:`
-      # @return [Manager::Result] `:renewed`, with the locks as written
-      # @raise [Refused] when nothing is locked there, another agent holds it, or it is interrupted work
+      # @return [Manager::Result] `:renewed`, with the locks as written; or,
+      #   with no scope, `:none_held` (`code` 1) when this holder has no lock
+      #   in this facade's store. Returned rather than raised, like
+      #   `:not_found` from {#release}: zero renewals usually means the
+      #   wrong store, and the caller decides what that costs.
+      # @raise [Refused] when nothing is locked at `scope`, another agent holds it, or it is interrupted work
       def renew(scope = nil, **session)
         Refusal.check!(@session.manager(**session).renew(scope), scope:, also: %i[not_found])
       end
@@ -299,27 +305,46 @@ module Agent
       # `alock show repos`. Redis only: the file store keeps one checkout's locks
       # and has no list of repositories.
       #
-      # @param redis_url [String, nil] that one Redis, with no fallback when given
+      # A Redis facade reads its own Redis, the one {#list} reads: a facade on
+      # a named Redis used to search `REDIS_URL` and the local default here,
+      # and listed nothing it held. A file facade reads the Redis `alock`
+      # would, see {Store::IndexSource}: `AGENT_LOCK_REDIS_URL`, then the
+      # store the checkout `dir` is in recorded.
+      #
+      # @param dir [String] the checkout whose recorded store is read
+      # @param redis_url [String, nil] that one Redis, with no fallback;
+      #   nil is this facade's own on a Redis facade
       # @return [Array<Store::RedisIndex::Repo>]
+      # @raise [Store::Mismatch] when a file facade's checkout keeps its locks in the file store
       # @raise [Store::Unreachable] when Redis does not answer
-      def show_repos(redis_url: nil) = Store::RedisIndex.open(redis_url).repos
+      def show_repos(dir: Dir.pwd, redis_url: nil) = index(dir, redis_url).repos
 
-      # `alock show repo [owner/name]`. Redis only, same as {#show_repos}.
+      # `alock show repo [owner/name]`. Redis only, and the same Redis, as {#show_repos}.
       #
       # @param repo [String, nil] `owner/name`, `github.com/owner/name`, or
       #   `host/owner/name` on another forge; nil for the checkout `dir` is in
-      # @param dir [String] the checkout whose origin remote names the
-      #   repository when `repo` is nil
-      # @param redis_url [String, nil]
+      # @param dir [String] the checkout whose recorded store is read, and
+      #   whose origin remote names the repository when `repo` is nil
+      # @param redis_url [String, nil] as for {#show_repos}
       # @return [Array<Store::RedisIndex::Lock>]
       # @raise [Error] when `repo` is a bare name, or is nil and `dir` is in
       #   no checkout with an origin remote
+      # @raise [Store::Mismatch] when a file facade's checkout keeps its locks in the file store
       # @raise [Store::Unreachable] when Redis does not answer
       def show_repo(repo = nil, dir: Dir.pwd, redis_url: nil)
-        Store::RedisIndex.open(redis_url).locks(repo || Store::RedisIndex.slug_for(dir))
+        index(dir, redis_url).locks(repo || Store::RedisIndex.slug_for(dir))
       end
 
       private
+
+      # @param dir [String]
+      # @param redis_url [String, nil] the caller's
+      # @return [Store::RedisIndex] on the caller's Redis, else this facade's
+      #   own when it is a Redis facade, else as {Store::IndexSource} decides
+      def index(dir, redis_url)
+        own = @backend.name == "redis" ? self.redis_url : nil
+        Store::IndexSource.for(dir:, redis_url: redis_url || own)
+      end
 
       # Run the block of an {#acquire} that took the lock, then release it.
       # `ensure`, so a `break`, `throw` or exception still releases. Only a

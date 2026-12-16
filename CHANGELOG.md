@@ -2,9 +2,15 @@
 
 ## [Unreleased]
 
+### Changed
+
+- **A bare `alock renew` that renews nothing exits 1** ([#100]). It answered `Renewed 0 lock(s).` and exited 0, so an agent whose `renew` reached another store (a `-u` left off, another Redis) believed its locks safe while they lapsed. It now answers `NOT LOCKED: <holder> holds no lock in the store <store>, so nothing was renewed` on STDERR, with a `HINT:` naming the two likely causes: the wrong store, or locks that already lapsed. `renew <scope>` and a bare `renew` that renews at least one lock are unchanged. **A script that runs a bare `alock renew` while it may hold nothing now sees exit 1**: a heartbeat loop, or anything under `set -e`. Renew by scope there, or add `|| true` where holding nothing is fine. From Ruby, `Facade#renew` with no scope returns a `Manager::Result` with status `:none_held` (`code` 1) instead of `:renewed` with no records; it does not raise, as `:not_found` from `release` does not.
+- **`alock show repos` and `show repo` read the Redis the checkout's locks are in** ([#100]): `-u`, then `AGENT_LOCK_REDIS_URL`, then the store the checkout recorded, as every other verb does. In a checkout bound to the file store, with no Redis named, they exit 2 with `HINT: run 'alock list'` instead of reading some other Redis. Outside a checkout, or in one where no lock was ever taken, they search `REDIS_URL` and the local Redis as before, and still write no backend marker. A named Redis read from a checkout bound to the file store prints, on STDERR, that this checkout's locks are in the file store, with rows as well as without. `Facade#show_repos` gains `dir:`. On a Redis facade, both facade methods read the facade's own Redis unless the call names another, as `list` does; a file facade follows the CLI's rule, raising `Store::Mismatch` in a checkout bound to the file store.
+
 ### Fixed
 
 - A `#lapsed?` spec no longer fails when the clock crosses a second boundary ([#99])
+- **Counts agree with their nouns** ([#102]). `show repos` said "1 key under the old `agent-lock:` prefix are not read"; it says "is" for one key now. `renew` says `Renewed 1 lock.`, and `switch-backend`, `acquire --enforce` and the `frozen:` line of a held lock count their locks and files the same way, rather than "lock(s)" and "file(s)".
 
 ## [5.0.0] - 2026-12-15
 
@@ -274,6 +280,8 @@ First release.
 [#95]: https://github.com/kigster/agent-lock/pull/95
 [#98]: https://github.com/kigster/agent-lock/pull/98
 [#99]: https://github.com/kigster/agent-lock/issues/99
+[#100]: https://github.com/kigster/agent-lock/issues/100
+[#102]: https://github.com/kigster/agent-lock/issues/102
 [2.1.0]: https://github.com/kigster/agent-lock/compare/v2.0.1...v2.1.0
 [3.0.0]: https://github.com/kigster/agent-lock/compare/v2.1.0...v3.0.0
 [3.1.0]: https://github.com/kigster/agent-lock/compare/v3.0.0...v3.1.0

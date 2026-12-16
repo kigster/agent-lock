@@ -28,6 +28,27 @@ RSpec.describe Agent::Lock::Facade, type: :checkout do
     end
   end
 
+  # On whichever backend the suite runs, so both are covered.
+  describe "#renew with no scope, holding nothing in this store" do
+    subject(:facade) { described_class.new(strategies: [backend], agent_id: "luke-backend") }
+
+    let(:backend) { ENV.fetch("AGENT_LOCK_BACKEND", "file") }
+
+    it "returns :none_held with code 1 rather than raising" do
+      result = facade.renew(dir: checkout)
+
+      expect([result.status, result.records, result.code]).to eq([:none_held, [], 1])
+    end
+
+    it "still returns :renewed, code 0, once it holds a lock" do
+      facade.acquire("workflow/**", dir: checkout)
+
+      result = facade.renew(dir: checkout)
+
+      expect([result.status, result.records.size, result.code]).to eq([:renewed, 1, 0])
+    end
+  end
+
   it "previews release_all" do
     facade.acquire("workflow/**", dir: checkout)
 

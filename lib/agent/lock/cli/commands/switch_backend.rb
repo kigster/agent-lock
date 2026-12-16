@@ -191,7 +191,9 @@ module Agent
           # @param to [String]
           # @return [void]
           def report_occupied(records, from:, to:)
-            warn_("REFUSED: #{records.size} lock(s) still live in #{from}, and nobody would read them after the switch")
+            count = records.size
+            warn_("REFUSED: #{Grammar.counted(count, "lock")} still #{Grammar.agree(count, "lives", "live")} " \
+                  "in #{from}, and nobody would read #{Grammar.agree(count, "it", "them")} after the switch")
             records.each do |record|
               warn_("  #{scope_of(record)}\t#{holder_of(record)}\t#{printable(record.status)}")
             end

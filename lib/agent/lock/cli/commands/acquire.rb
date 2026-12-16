@@ -75,7 +75,7 @@ module Agent
           def report_acquired(result)
             record = result.record
             say("ACQUIRED #{scope_of(record)}  (holder: #{holder_of(record)})")
-            say("FROZEN   #{record.frozen_paths.size} file(s)") if record.frozen_paths.any?
+            say("FROZEN   #{Grammar.counted(record.frozen_paths.size, "file")}") if record.frozen_paths.any?
             warn_(result.message) if result.message
           end
 

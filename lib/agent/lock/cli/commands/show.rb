@@ -4,7 +4,8 @@ require "dry/cli/ui"
 require "shellwords"
 require "socket"
 require_relative "base"
-require_relative "../../store/redis_index"
+require_relative "../../store/index_source"
+require_relative "../../grammar"
 
 module Agent
   module Lock
@@ -13,6 +14,11 @@ module Agent
         # Redis only. These commands read every repository in one Redis, so
         # `--dir` would name a checkout they never open, and the file store
         # has nothing for them to read.
+        #
+        # Which Redis is the one every other verb would use here: `-u`, then
+        # AGENT_LOCK_REDIS_URL, then the store this checkout recorded. A
+        # checkout bound to the file store is refused rather than shown some
+        # other Redis. See {Store::IndexSource}.
         #
         # @abstract
         class Show < Base
@@ -23,8 +29,10 @@ module Agent
           def self.inherited(subclass)
             super
             subclass.option :redis_url, type: :string, aliases: ["-u"],
-                                        desc: "The one Redis to use, with no fallback " \
-                                              "(env: AGENT_LOCK_REDIS_URL, else REDIS_URL)"
+                                        desc: "The one Redis to read, with no fallback (env: " \
+                                              "AGENT_LOCK_REDIS_URL). Without either, the Redis this " \
+                                              "checkout's locks are in; outside a checkout, REDIS_URL " \
+                                              "or the local Redis"
           end
 
           private
@@ -32,12 +40,13 @@ module Agent
           # @param options [Hash]
           # @return [Store::RedisIndex]
           # @raise [Dry::CLI::Error] when `--redis-url` is present and empty
+          # @raise [Store::Mismatch] when this checkout's locks are in the file store
           # @raise [Store::Unreachable] when Redis does not answer
           def index(options)
             url = options[:redis_url]&.strip
             raise Dry::CLI::Error, "--redis-url is empty" if url && url.empty?
 
-            Store::RedisIndex.open(url || Store.named_redis_url)
+            Store::IndexSource.for(redis_url: url)
           end
 
           # @param rows [Array<Array<#to_s>>]
@@ -46,21 +55,23 @@ module Agent
           # @param slug [String, nil] the repository asked for, nil for every repository
           # @return [void]
           def table(rows, header:, empty:, slug: nil)
-            return say(empty_notice(empty, slug)) if rows.empty?
-
-            ui.table(rows, header: header)
+            rows.empty? ? say(empty) : ui.table(rows, header: header)
+            note_file_store(slug)
           end
 
-          # `list` prints a namespace for a file-store lock too, and that reads
-          # as a Redis key. When Redis has nothing, say where this checkout's
-          # locks actually are.
+          # A named Redis read from a checkout bound to the file store holds
+          # none of that checkout's locks, and `list` prints a namespace for a
+          # file-store lock too, which reads as a Redis key. So the note is
+          # printed with rows as well as without: a table of a clone's locks,
+          # with nothing said, read as the whole picture while this
+          # checkout's agents held locks in the file store. On STDERR, so the
+          # table stays pipeable.
           #
-          # @param sentence [String]
           # @param slug [String, nil]
-          # @return [String]
-          def empty_notice(sentence, slug)
+          # @return [void]
+          def note_file_store(slug)
             hint = file_store_hint(slug)
-            hint ? "#{sentence} #{hint}" : sentence
+            warn_(hint) if hint
           end
 
           # Nil whenever the marker cannot be read: a hint must not turn an
@@ -129,9 +140,10 @@ module Agent
           def warn_legacy(count)
             return if count.zero?
 
-            keys = count == 1 ? "1 key" : "#{count} keys"
-            warn_("#{keys} under the old `#{Store::RedisIndex::LEGACY_PREFIX}` prefix are not read by this version " \
-                  "and block nobody. Delete them once their holders are done.")
+            warn_("#{Grammar.counted(count, "key")} under the old `#{Store::RedisIndex::LEGACY_PREFIX}` prefix " \
+                  "#{Grammar.agree(count, "is", "are")} not read by this version and " \
+                  "#{Grammar.agree(count, "blocks", "block")} nobody. Delete " \
+                  "#{Grammar.agree(count, "it once its holder is", "them once their holders are")} done.")
           end
         end
 
