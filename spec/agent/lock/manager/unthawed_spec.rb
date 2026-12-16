@@ -95,13 +95,46 @@ RSpec.describe Agent::Lock::Manager::Unthawed do
     let(:paths) { Array.new(Agent::Lock::Freeze::BATCH + 1) { "lib/f #{it}.rb" } }
     let(:lines) { unthawed.to_s.lines.map(&:chomp) }
 
-    it "gives the command once, for xargs, naming how many files follow" do
+    it "says where the command starts and ends" do
       expect(lines.first).to eq("released lib/**, but could not thaw 201 files in /srv/shop: clear them with " \
-                                "`cd /srv/shop && xargs chflags nouchg`, given these 201 lines")
+                                "this command, from `cd` to the line PATHS")
     end
 
-    it "lists every file on a line of its own, quoted for xargs" do
-      expect(lines.drop(1)).to eq(paths.map { "  '#{it}'" })
+    it "gives xargs the files in a quoted heredoc, one per line, closed by PATHS" do
+      expect(lines.drop(1)).to eq(["cd /srv/shop && xargs chflags nouchg <<'PATHS'", *paths.map { "'#{it}'" }, "PATHS"])
+    end
+  end
+
+  # Pasted whole, the block must be one command: no file line may close the
+  # heredoc early or run on its own, and nothing in it may be expanded.
+  context "when wide, and the frozen paths are hostile" do
+    let(:hostile) { ["PATHS", "it's.rb", "lib/$(touch pwned).rb", "lib/`touch pwned`.rb", "a\nPATHS", "-R"] }
+    let(:paths) { hostile + Array.new(Agent::Lock::Freeze::BATCH) { "lib/f#{it}.rb" } }
+    let(:body) { unthawed.to_s.lines.map(&:chomp).drop(2) }
+
+    it "quotes every file, so only the last line is the bare delimiter" do
+      expect([body.last, body[0...-1].all? { it.start_with?("'") }]).to eq(["PATHS", true])
+    end
+
+    it "keeps a file with a newline in its name on one line" do
+      expect(body).to include("'a\\x0aPATHS'")
+    end
+
+    # `printf` stands in for `chflags`, so the shell and xargs are the real
+    # ones and the arguments that reach the command can be read back.
+    it "hands xargs every file as one argument, and the shell expands none of them", :posix do
+      Dir.mktmpdir do |dir|
+        script = unthawed.to_s.lines.drop(1).join
+                         .sub("cd /srv/shop", "cd #{Shellwords.escape(dir)}")
+                         .sub("xargs chflags nouchg", "xargs printf '%s\\n'")
+        printed, status = Open3.capture2("sh", stdin_data: script)
+
+        aggregate_failures do
+          expect(status).to be_success
+          expect(printed.lines.map(&:chomp)).to eq(paths.map { it.sub("\n", "\\x0a") })
+          expect(Dir.children(dir)).to be_empty
+        end
+      end
     end
   end
 

@@ -47,8 +47,21 @@ module Agent
       #   expands into file names.
       def shell(value)
         text = printable(value)
-        text.match?(BARE) ? text : "'#{text.gsub("'") { "'\\''" }}'"
+        text.match?(BARE) ? text : single_quoted(text)
       end
+
+      # {.shell} without the bare shortcut: every value comes back inside
+      # single quotes, so a line made of one always starts with `'`. A
+      # heredoc of such lines can end only at its own bare delimiter line,
+      # whatever the values are, and `xargs` reads the quoting as `sh` does.
+      #
+      # @param value [#to_s] a field that lands inside a suggested command
+      # @return [String] {.printable}, single-quoted, `'` written as `'\''`
+      def quoted(value) = single_quoted(printable(value))
+
+      # @param text [String] already {.printable}
+      # @return [String] `text` inside single quotes, `'` written as `'\''`
+      def single_quoted(text) = "'#{text.gsub("'") { "'\\''" }}'"
 
       # @param char [String] one character
       # @return [String] `\x1b` below U+0100, `\u{202e}` above
