@@ -755,17 +755,17 @@ Some questions are about one directory, not about the repository: whether a lock
 | The lock was taken                                                                 | Local here?                                                   |
 | ---------------------------------------------------------------------------------- | ------------------------------------------------------------- |
 | In this directory, from another pid namespace or container                         | Yes                                                           |
-| In this directory, mounted at another path                                         | Yes                                                           |
+| In this directory, mounted at another path                                         | Yes, though a thaw goes only to the path the lock names       |
 | At this path, on another device (sibling containers' own `/workspace`)             | No                                                            |
 | At this path, under another kernel (another host, even with one `/etc/machine-id`) | No                                                            |
 | In an earlier boot of this `machine`, at this path, with this inode                | Yes: a holder killed by the reboot still has its files thawed |
-| By 4.x, or anywhere either side cannot read its boot id or the directory           | No                                                            |
+| By 4.x, or anywhere either side cannot read its boot id or the directory           | Only at this path on this host, and never thawed              |
 
 | Platform      | Boot id                                         | Device and inode         |
 | :------------ | :---------------------------------------------- | :----------------------- |
 | Linux         | `/proc/sys/kernel/random/boot_id`, no namespace | `File::Stat#dev`, `#ino` |
 | macOS         | `sysctl -n kern.bootsessionuuid`                | `File::Stat#dev`, `#ino` |
-| Anything else | none, so nothing is local                       |                          |
+| Anything else | none, so the path and the host decide           |                          |
 
 Liveness is a separate question, still answered by `machine` and `boot_session` (see [A crash does not strand the tree](#a-crash-does-not-strand-the-tree)).
 
