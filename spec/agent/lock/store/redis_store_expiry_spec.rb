@@ -47,6 +47,27 @@ RSpec.describe Agent::Lock::Store::RedisStore, type: :checkout do
     end
   end
 
+  # The record is the only list of files to thaw. Had the key gone with the
+  # lock, nothing could find it, and the files stayed frozen.
+  it "keeps a lock that froze files a day past its limit, for the sweep that thaws them" do
+    manager.acquire("workflow/**")
+    store.update(store.all.first.with(frozen_paths: ["workflow/lib/cli.rb"]))
+
+    expect(key_ttl).to be_between(limit + Agent::Lock::Ttl::ENFORCED_GRACE - 5, limit + Agent::Lock::Ttl::ENFORCED_GRACE)
+  end
+
+  it "has the sweep delete it and thaw its files once past its limit, while its key still stands" do
+    manager.acquire("workflow/**")
+    store.update(store.all.first.with(frozen_paths: ["workflow/lib/cli.rb"]))
+    allow(Agent::Lock::Freeze).to receive_messages(supported?: true, run: true)
+    travel(limit + Agent::Lock::Record::CLOCK_SKEW + 1)
+
+    aggregate_failures do
+      expect(manager.reap.map(&:scope)).to eq(["workflow/**"])
+      expect(Agent::Lock::Freeze).to have_received(:run).with("nouchg", [File.join(checkout, "workflow/lib/cli.rb")])
+    end
+  end
+
   it "sets an expiry on a lock an older gem wrote, when it is next written" do
     manager.acquire("workflow/**")
     record = store.all.first

@@ -28,6 +28,10 @@ module Agent
       # The environment variable that sets the limit.
       ENV_NAME = "AGENT_LOCK_TTL_SECONDS"
 
+      # Seconds a Redis key whose lock froze files outlives that lock, so a
+      # sweep still finds the list of files to thaw: see RedisStore#expiry.
+      ENFORCED_GRACE = 86_400
+
       # The file, at the root of the checkout, that `openlanes init` writes.
       CONFIG_FILE = ".openlanes.yml"
 

@@ -793,6 +793,8 @@ alock acquire "config/credentials/**" "keys must not move during the migration" 
 > Every frozen path is written into the lock, so `release` and `break` thaw them without needing the process that froze them to still exist.
 >
 > The thaw happens in the checkout that froze the files, whichever worktree the command runs in. A lock taken on another machine can only be thawed there, and a resumed lock does not bring its freeze back.
+>
+> A lock that lapses at its time limit is thawed by the next `alock` command run in that checkout, which reaps it. On Redis its key outlives the lock by a day for that reason: the record is the only list of what to thaw. A lock gone without a thaw (its key deleted by hand, a store switched with `--discard-locks` from a Redis that did not answer, or a reap run on another machine) leaves its files frozen. Clear them by hand: `chflags -R nouchg <dir>`.
 
 ## Upgrading to 4.0.0
 

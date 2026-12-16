@@ -327,9 +327,16 @@ module Agent
           timeout
         end
 
+        # A lock that froze files (`--enforce`) keeps its key Ttl::ENFORCED_GRACE
+        # past its limit. The record is the only list of what to thaw: had
+        # the key expired with the lock, no `release`, `break` or reap could
+        # find it, and the files stayed immutable with the scope free. Past
+        # its limit the next sweep deletes it and thaws them, as for the
+        # file store.
+        #
         # @param record [Record]
-        # @return [Integer] seconds until the lock lapses, at least 1
-        def expiry(record) = record.seconds_left(Ttl::DEFAULT)
+        # @return [Integer] seconds until the key goes, at least 1
+        def expiry(record) = record.seconds_left(Ttl::DEFAULT) + (record.frozen_paths.empty? ? 0 : Ttl::ENFORCED_GRACE)
 
         # @param text [String, nil] the stored lock document
         # @param key [String, nil] its Redis key, whose last segment is the id
