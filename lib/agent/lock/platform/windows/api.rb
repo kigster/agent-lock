@@ -161,10 +161,20 @@ module Agent
             fiddle::Pointer.malloc(size, fiddle::RUBY_FREE).tap { |memory| memory[0, size] = "\0" * size }
           end
 
+          # An argument fiddle refuses to convert raises TypeError or
+          # RangeError from inside the call. Let through, it escaped every
+          # caller that rescues only Unanswerable, and failed the evidence of
+          # every `acquire` on Windows instead of leaving one answer unknown.
+          #
           # @param name [Symbol] a key of {SIGNATURES}
           # @return [Integer, Fiddle::Pointer]
-          # @raise [Unanswerable] when fiddle or the library cannot be loaded
-          def call(name, *) = function(name).call(*)
+          # @raise [Unanswerable] when fiddle or the library cannot be loaded,
+          #   or fiddle cannot convert an argument
+          def call(name, *)
+            function(name).call(*)
+          rescue TypeError, RangeError => e
+            raise Unanswerable, "cannot call #{name}: #{e.message}"
+          end
 
           # @return [Fiddle::Function]
           def function(name)
