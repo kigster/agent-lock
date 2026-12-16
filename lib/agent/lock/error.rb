@@ -49,7 +49,7 @@ module Agent
 
     # Redis was required and did not answer.
     #
-    # A {RuntimeError}, so a caller can rescue the connection failure apart
+    # A `RuntimeError`, so a caller can rescue the connection failure apart
     # from a {Refused} lock. Raised while a {Facade} is constructed, before
     # any lock is taken, when every strategy has been tried and none was the
     # file store.

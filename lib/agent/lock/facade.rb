@@ -352,7 +352,7 @@ module Agent
 
     class << self
       # The process-wide file-store facade, built on first use. Thread-safe,
-      # and independent of {.distributed} and of every {Facade.new}.
+      # and independent of {.distributed} and of every `Facade.new`.
       #
       # @return [Facade]
       def local = LOCAL_FACADE.value
