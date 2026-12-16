@@ -9,11 +9,24 @@ module Agent
         # that cannot be made raises {Unanswerable}, or answers nil for a
         # value that is simply not there.
         class Api
+          # `CreateToolhelp32Snapshot` flag: include every process.
           TH32CS_SNAPPROCESS = 0x2
+
+          # `OpenProcess` access right enough for `GetProcessTimes`, granted
+          # even for processes of other users.
           PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
+
+          # What `OpenProcess` fails with for a pid that is not running.
           ERROR_INVALID_PARAMETER = 87
+
+          # `SystemTimeOfDayInformation`, the `NtQuerySystemInformation` class
+          # that fills a `SYSTEM_TIMEOFDAY_INFORMATION`, see {TimeOfDay}.
           SYSTEM_TIME_OF_DAY_INFORMATION = 3
+
+          # Read the 64-bit registry view, even from a 32-bit Ruby.
           KEY_WOW64_64KEY = 0x0100
+
+          # The key under `HKEY_LOCAL_MACHINE` that holds `MachineGuid`.
           MACHINE_KEY = "SOFTWARE\\Microsoft\\Cryptography"
 
           # @return [Array<ProcessEntry>] every process running now

@@ -38,7 +38,7 @@ module Agent
 
         # Replace the implementation, for a spec or an embedding host.
         #
-        # @param platform [Posix, Windows, Unknown, nil] nil goes back to {.detect}
+        # @param value [Posix, Windows, Unknown, nil] nil goes back to {.detect}
         # @return [void]
         attr_writer :current
 
