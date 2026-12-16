@@ -5,6 +5,10 @@
 --output-dir doc
 --protected
 --no-private
+--asset docs
+--asset demo
+-p yard/templates
+-e yard/alerts.rb
 lib/**/*.rb
 -
 CHANGELOG.md
