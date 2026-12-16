@@ -36,7 +36,7 @@ module Agent
           ambiguous: lambda { |result, scope|
             branches = result.records.map { |record| Text.printable(record.branch || "(detached)") }
             "AMBIGUOUS: #{Text.printable(scope)} is locked on #{branches.size} branches " \
-              "(#{branches.join(", ")}); pass branch: to break_lock to name one"
+              "(#{branches.join(", ")}); pass branch: to name one"
           },
           differs: lambda { |result, _scope|
             "REFUSED: #{result.path} differs from the copy this gem ships; pass overwrite: true to replace it"

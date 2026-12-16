@@ -98,6 +98,37 @@ RSpec.describe Agent::Lock::CLI do
     end
   end
 
+  describe "release" do
+    it "names release, not break, in the flag that picks one of your locks on several branches" do
+      plant_on("feature-x", agent: "test-agent")
+      plant_on("feature-y", agent: "test-agent")
+
+      command = agent_lock("release docs")
+
+      aggregate_failures do
+        expect(command.exit_status).to eq(1)
+        expect(command.stderr).to include("agent-lock release 'docs/**' --branch feature-y")
+        expect(command.stderr).not_to include("agent-lock break")
+        expect(agent_lock("release docs --branch feature-y").stdout).to include("RELEASED docs/**")
+      end
+    end
+
+    it "refuses a branch whose lock on the path is somebody else's" do
+      plant_on("feature-x")
+
+      command = agent_lock("release docs --branch feature-x")
+
+      expect([command.exit_status, command.stderr]).to match([1, %r{REFUSED: docs/\*\* is held by builder}])
+    end
+
+    it "points a lock taken on a detached HEAD at the checkout that took it" do
+      plant_on("feature-x", agent: "test-agent")
+      plant_on(nil, agent: "test-agent")
+
+      expect(agent_lock("release docs").stderr).to match(%r{agent-lock release 'docs/\*\*' --dir /gone/ +# on \S+})
+    end
+  end
+
   describe "release-all" do
     it "groups what it released by repository and store, and previews with -n" do
       agent_lock("acquire workflow")

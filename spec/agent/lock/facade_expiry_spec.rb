@@ -1,7 +1,7 @@
 # frozen_string_literal: true
 
-# The 5.0 additions to the Ruby API: `ttl:`, `renew`, `release_all(dry_run:)`
-# and a `break_lock` that refuses to guess between branches.
+# The 5.0 additions to the Ruby API: `ttl:`, `renew`, `release_all(dry_run:)`,
+# and a `release` and `break_lock` that refuse to guess between branches.
 RSpec.describe Agent::Lock::Facade, type: :checkout do
   subject(:facade) { described_class.new(strategies: %w[file], agent_id: "luke-backend", ttl: "2h") }
 
@@ -35,14 +35,32 @@ RSpec.describe Agent::Lock::Facade, type: :checkout do
       .to eq([1, 1])
   end
 
-  it "refuses to break a path two branches hold, and breaks the one named" do
+  # Locks on `docs/**` taken on two other branches of this repository.
+  #
+  # @param holder [String]
+  # @return [void]
+  def plant_on_two_branches(holder)
     store = Agent::Lock::Store::FileSystemStore.new(tree)
     %w[feature-x feature-y].each do |branch|
       record = Agent::Lock::Record.build(scope: Agent::Lock::Scope.parse("docs/**", tree: tree), tree: tree,
-                                         identity: Agent::Lock::Identity.new(env: { "AGENT_ID" => "b" }),
+                                         identity: Agent::Lock::Identity.new(env: { "AGENT_ID" => holder }),
                                          intent: "x")
       store.create(record.with(id: "docs-#{branch}", branch: branch, tree: "/gone/#{branch}"))
     end
+  end
+
+  it "refuses to release your locks on a path two branches hold, and releases the one named" do
+    plant_on_two_branches("luke-backend")
+
+    aggregate_failures do
+      expect { facade.release("docs/**", dir: checkout) }
+        .to raise_error(Agent::Lock::Refused, /AMBIGUOUS.*feature-x, feature-y.*pass branch:/)
+      expect(facade.release("docs/**", dir: checkout, branch: "feature-x").status).to eq(:released)
+    end
+  end
+
+  it "refuses to break a path two branches hold, and breaks the one named" do
+    plant_on_two_branches("b")
 
     aggregate_failures do
       expect { facade.break_lock("docs/**", dir: checkout) }

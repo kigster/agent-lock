@@ -172,14 +172,20 @@ module Agent
         within(scope, session) { yield result }
       end
 
-      # `alock release`.
+      # `alock release`. When this branch has no lock of yours on the path,
+      # your one lock on it on another branch of the repository is released
+      # instead.
       #
       # @param scope [String]
+      # @param branch [String, nil] release your lock taken on this branch
       # @param session [Hash] `dir:`, `agent_id:`, `parent_id:`, `stale_minutes:`,
       #   `ttl:`, `session_name:`
       # @return [Manager::Result] `:released`, or `:not_found` when nothing is locked there
-      # @raise [Refused] when another agent holds it
-      def release(scope, **session) = Refusal.check!(@session.manager(**session).release(scope), scope:)
+      # @raise [Refused] when another agent holds it, or when your locks on the
+      #   path on several branches leave `branch` to name one
+      def release(scope, branch: nil, **session)
+        Refusal.check!(@session.manager(**session).release(scope, branch:), scope:)
+      end
 
       # `alock check`: may I write here?
       #

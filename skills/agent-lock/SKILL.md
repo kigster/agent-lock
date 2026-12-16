@@ -114,7 +114,7 @@ Make sure to quote globs.
 | `REFUSED: ... your parent's whole claim` | 1    | Claim something narrower inside it                                                  |
 | `HELD ... STALE`                         | 1    | The holder is alive but quiet. Ask, or announce, then `alock break`                   |
 | `INTERRUPTED WORK`                       | 1    | `alock resume` takes it over with its notes; `alock break` discards it                  |
-| `AMBIGUOUS: ... locked on N branches`    | 1    | Several branches hold the path. Pick one with `alock break <scope> --branch <name>`, after announcing it |
+| `AMBIGUOUS: ... locked on N branches`    | 1    | Several branches hold the path. Run the command the hint prints: `alock release <scope> --branch <name>` for your own, `alock break ...` after announcing it |
 | `ERROR: alock: ...`                      | 2    | The command could not run: empty scope, a path outside the tree, a store mismatch, a Redis that did not answer |
 | `HINT: run 'alock ...'` under an error   | 2    | The command that gets past it. `switch-backend` moves every agent in the checkout: ask the human first |
 

@@ -33,10 +33,13 @@ module Agent
         # anybody.
         #
         # @param scope [Scope]
+        # @param branch [String, nil] release your lock taken on this branch
         # @return [Array(Symbol, Array<Record>)] :released, :not_found,
         #   :refused, or :ambiguous with your locks on the path on several
         #   other branches
-        def release(scope)
+        def release(scope, branch: nil)
+          return release_on(scope, branch) if branch
+
           record = @lookup.locate(scope, prefer: ->(found) { found.held_by?(@identity) })
           return release_elsewhere(scope) if record.nil?
           return [:refused, [record]] unless record.held_by?(@identity)
@@ -81,6 +84,20 @@ module Agent
         def break_lock(scope, branch: nil) = drop_one(@lookup.target(scope, branch:), :broken)
 
         private
+
+        # {#release} on a named branch: your lock there, or a refusal naming
+        # whoever holds the path there instead.
+        #
+        # @param scope [Scope]
+        # @param branch [String]
+        # @return [Array(Symbol, Array<Record>)]
+        def release_on(scope, branch)
+          found = @lookup.anywhere(scope, branch:)
+          own = found.select { |record| record.held_by?(@identity) }
+          return [:refused, [found.first]] if own.empty? && found.any?
+
+          drop_one(own, :released)
+        end
 
         # {#release} for a path this branch has no lock on: the caller's own
         # lock on it on another branch, when there is exactly one.

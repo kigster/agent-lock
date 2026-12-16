@@ -91,6 +91,23 @@ RSpec.describe Agent::Lock::Manager, type: :checkout do
       it "refuses to release the holder's own locks on both" do
         expect(manager_in(main, "builder").release("lib/a.rb").status).to eq(:ambiguous)
       end
+
+      it "releases the holder's own lock the branch names" do
+        result = manager_in(main, "builder").release("lib/a.rb", branch: "other")
+
+        aggregate_failures do
+          expect([result.status, result.record.branch]).to eq([:released, "other"])
+          expect(manager_in(main, "steward").list.records.map(&:branch)).to eq(["feature"])
+        end
+      end
+
+      it "refuses to release somebody else's lock the branch names" do
+        expect(manager_in(main, "steward").release("lib/a.rb", branch: "other").status).to eq(:refused)
+      end
+
+      it "finds nothing to release on a branch that holds no lock on the path" do
+        expect(manager_in(main, "builder").release("lib/a.rb", branch: "nowhere").status).to eq(:not_found)
+      end
     end
 
     it "breaks this branch's own lock first, ahead of another branch's" do

@@ -142,7 +142,9 @@ module Agent
           end
 
           # Several branches hold a lock on the path, and the command will not
-          # pick one: each is listed with the flag that picks it.
+          # pick one: each is listed with the command that picks it, the one
+          # that was asked. A lock taken on a detached HEAD has no branch to
+          # name, and is picked from the checkout that took it.
           #
           # @param records [Array<Record>]
           # @param scope [String] as typed
@@ -153,10 +155,17 @@ module Agent
                   "until you name one")
             records.each do |record|
               warn_("  #{scope_of(record)}  by #{holder_of(record)}  #{branch_and_host(record)}")
-              next unless record.branch
-
-              warn_("    #{program} break #{shell(record.scope)} --branch #{shell(record.branch)}")
+              warn_("    #{program} #{verb} #{shell(record.scope)} #{picker(record)}")
             end
+          end
+
+          # @param record [Record]
+          # @return [String] the flag that picks `record` out of several: its
+          #   branch, or for a detached HEAD the checkout it was taken in, on its host
+          def picker(record)
+            return "--branch #{shell(record.branch)}" if record.branch
+
+            "--dir #{shell(record.tree)}   # on #{printable(record.host || "its host")}"
           end
 
           # The two ways out of an interrupted lock, spelled out rather than

@@ -261,7 +261,7 @@ locks.acquire("lib/billing/a.rb", agent_id: "luke-backend")  # its parent is pla
 
 #### Method reference
 
-Every lock method takes `dir:`, `agent_id:`, `parent_id:`, `stale_minutes:`, `session_name:` and `ttl:`, overriding the facade's defaults for that call; any other keyword raises `ArgumentError`, through `#async` too. `check`, `list`, `mine`, `release`, `release_all`, `resume`, `whoami`, `skills_path`, `skills_install` and `version` take the same arguments as the command. `show_repos` and `show_repo` read Redis only (`redis_url:` names which one) and return the rows the CLI prints. `break` is `break_lock` (it returns the result; the command succeeded), and takes `branch:`. `renew(scope = nil)` starts the clock over on one lock or on all of yours. `release_all` takes `dry_run:`. `acquire` takes `enforce:` and `allow_wide:`. `skills_install` takes `into:`, `agent:` (the `--for` flag) and `overwrite:`. `whoami` returns the `Identity` the lock would be signed with.
+Every lock method takes `dir:`, `agent_id:`, `parent_id:`, `stale_minutes:`, `session_name:` and `ttl:`, overriding the facade's defaults for that call; any other keyword raises `ArgumentError`, through `#async` too. `check`, `list`, `mine`, `release`, `release_all`, `resume`, `whoami`, `skills_path`, `skills_install` and `version` take the same arguments as the command. `show_repos` and `show_repo` read Redis only (`redis_url:` names which one) and return the rows the CLI prints. `break` is `break_lock` (it returns the result; the command succeeded), and takes `branch:`, as `release` does. `renew(scope = nil)` starts the clock over on one lock or on all of yours. `release_all` takes `dry_run:`. `acquire` takes `enforce:` and `allow_wide:`. `skills_install` takes `into:`, `agent:` (the `--for` flag) and `overwrite:`. `whoami` returns the `Identity` the lock would be signed with.
 
 ## A Ruby dispatcher and its `alock` agents
 
@@ -580,7 +580,7 @@ A lock past its limit is deleted, notes and all. On Redis its key carries what i
 
 ### Breaking or releasing a lock on another branch
 
-When this branch has no lock on the path, `break` breaks the lock on it that `list` shows on another branch of the repository (a worktree removed since, say), and prints that lock's branch and host. When several branches hold the path it breaks nothing, lists them, and asks for one: `alock break 'lib/**' --branch feature-x`. `release` does the same, but only for a lock of your own.
+When this branch has no lock on the path, `break` breaks the lock on it that `list` shows on another branch of the repository (a worktree removed since, say), and prints that lock's branch and host. When several branches hold the path it breaks nothing, lists them, and asks for one: `alock break 'lib/**' --branch feature-x`. `release` does the same, but only for a lock of your own, and its hint says `alock release ... --branch`. A lock taken on a detached HEAD has no branch to name: the hint points at the checkout that took it instead, `--dir <path>`, on the host it names.
 
 `alock list` prints this repository only. The columns are the namespace, the holder, the scope, the status (`active`, `stale`, `interrupted`), and how long the lock has been held. Progress notes stay out of that table unless you pass `--notes`, which prints them on the row underneath. The namespace is the Redis label either way. When the locks are in the file store, the line above the table says so: `show repos` and `show repo` read Redis and will not list them.
 
@@ -604,7 +604,7 @@ $ alock list
 | Command                    | Does                                                    | Exits 1 when                                      |
 | :------------------------- | :------------------------------------------------------ | :------------------------------------------------ |
 | `acquire <scope> [intent]` | Claim a path, directory or glob before writing there    | held, interrupted, or exactly your parent's scope |
-| `release <scope>`          | Give a lock back, thawing any files it froze            | somebody else holds it                            |
+| `release <scope>`          | Give a lock back, thawing any files it froze; `--branch` picks one of yours when several branches hold it | somebody else holds it, or several branches hold yours |
 | `check <scope>`            | Say who holds a path                                    | another agent holds it                            |
 | `note <scope> <text>`      | Append a timestamped progress note to your lock         | you do not hold it                                |
 | `resume <scope>`           | Take back work a crash or reboot interrupted            | there is nothing to resume, or it was re-claimed  |

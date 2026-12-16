@@ -232,11 +232,12 @@ module Agent
       # {GivingUp#release}.
       #
       # @param path [String]
+      # @param branch [String, nil] release your lock taken on this branch
       # @return [Result] :released, :not_found, :refused, or :ambiguous with
       #   your locks on the path on several other branches
-      def release(path)
+      def release(path, branch: nil)
         scope = Scope.parse(path, tree: tree)
-        exclusively { result(*giving_up.release(scope)) }
+        exclusively { result(*giving_up.release(scope, branch:)) }
       end
 
       # Every lock this session and its sub-agents hold: see {GivingUp#release_all}.
