@@ -91,4 +91,28 @@ RSpec.describe Agent::Lock::Facade, type: :checkout do
     expect { second.acquire("workflow/lib/cli.rb", dir: checkout) }
       .to raise_error(Agent::Lock::Refused, /HELD/)
   end
+
+  # REDIS_URL names url_b, where the search would land; the facade's locks
+  # are on url_a. The show methods read url_a, as list does.
+  describe "show_repos and show_repo" do
+    let(:facade) { described_class.new(strategies: %w[redis], redis_url: url_a, agent_id: "a") }
+
+    before do
+      system("git", "-C", checkout, "remote", "add", "origin", "git@github.com:kigster/laser-cutter.git",
+             out: File::NULL, err: File::NULL)
+      facade.acquire("workflow/**", dir: checkout)
+    end
+
+    it "reads the facade's own Redis when no redis_url: is passed" do
+      aggregate_failures do
+        expect(facade.list(dir: checkout).records.map(&:scope)).to eq(["workflow/**"])
+        expect(facade.show_repo(dir: checkout).map { it.record.scope }).to eq(["workflow/**"])
+        expect(facade.show_repos(dir: checkout).map(&:count)).to eq([1])
+      end
+    end
+
+    it "reads the Redis a call names over the facade's own" do
+      expect(facade.show_repo(dir: checkout, redis_url: url_b)).to be_empty
+    end
+  end
 end

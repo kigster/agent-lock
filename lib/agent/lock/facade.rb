@@ -303,16 +303,21 @@ module Agent
       def version = VERSION
 
       # `alock show repos`. Redis only: the file store keeps one checkout's locks
-      # and has no list of repositories. Reads the Redis `alock` would, see
-      # {Store::IndexSource}: `redis_url`, then `AGENT_LOCK_REDIS_URL`, then the
+      # and has no list of repositories.
+      #
+      # A Redis facade reads its own Redis, the one {#list} reads: a facade on
+      # a named Redis used to search `REDIS_URL` and the local default here,
+      # and listed nothing it held. A file facade reads the Redis `alock`
+      # would, see {Store::IndexSource}: `AGENT_LOCK_REDIS_URL`, then the
       # store the checkout `dir` is in recorded.
       #
       # @param dir [String] the checkout whose recorded store is read
-      # @param redis_url [String, nil] that one Redis, with no fallback when given
+      # @param redis_url [String, nil] that one Redis, with no fallback;
+      #   nil is this facade's own on a Redis facade
       # @return [Array<Store::RedisIndex::Repo>]
-      # @raise [Store::Mismatch] when that checkout's locks are in the file store
+      # @raise [Store::Mismatch] when a file facade's checkout keeps its locks in the file store
       # @raise [Store::Unreachable] when Redis does not answer
-      def show_repos(dir: Dir.pwd, redis_url: nil) = Store::IndexSource.for(dir:, redis_url:).repos
+      def show_repos(dir: Dir.pwd, redis_url: nil) = index(dir, redis_url).repos
 
       # `alock show repo [owner/name]`. Redis only, and the same Redis, as {#show_repos}.
       #
@@ -320,17 +325,26 @@ module Agent
       #   `host/owner/name` on another forge; nil for the checkout `dir` is in
       # @param dir [String] the checkout whose recorded store is read, and
       #   whose origin remote names the repository when `repo` is nil
-      # @param redis_url [String, nil]
+      # @param redis_url [String, nil] as for {#show_repos}
       # @return [Array<Store::RedisIndex::Lock>]
       # @raise [Error] when `repo` is a bare name, or is nil and `dir` is in
       #   no checkout with an origin remote
-      # @raise [Store::Mismatch] when that checkout's locks are in the file store
+      # @raise [Store::Mismatch] when a file facade's checkout keeps its locks in the file store
       # @raise [Store::Unreachable] when Redis does not answer
       def show_repo(repo = nil, dir: Dir.pwd, redis_url: nil)
-        Store::IndexSource.for(dir:, redis_url:).locks(repo || Store::RedisIndex.slug_for(dir))
+        index(dir, redis_url).locks(repo || Store::RedisIndex.slug_for(dir))
       end
 
       private
+
+      # @param dir [String]
+      # @param redis_url [String, nil] the caller's
+      # @return [Store::RedisIndex] on the caller's Redis, else this facade's
+      #   own when it is a Redis facade, else as {Store::IndexSource} decides
+      def index(dir, redis_url)
+        own = @backend.name == "redis" ? self.redis_url : nil
+        Store::IndexSource.for(dir:, redis_url: redis_url || own)
+      end
 
       # Run the block of an {#acquire} that took the lock, then release it.
       # `ensure`, so a `break`, `throw` or exception still releases. Only a
