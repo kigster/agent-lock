@@ -1,0 +1,25 @@
+/* GitHub-style alerts (see yard/github_alerts.rb), tuned for YARD's light theme. */
+.markdown-alert {
+  --alert-color: #0969da;
+  margin: 1em 0;
+  padding: 0.5em 1em;
+  border-left: 0.25em solid var(--alert-color);
+  background: #fafbfc;
+  color: inherit;
+}
+
+.markdown-alert > :first-child { margin-top: 0; }
+.markdown-alert > :last-child { margin-bottom: 0; }
+
+.markdown-alert .markdown-alert-title {
+  margin: 0 0 0.5em;
+  font-weight: 600;
+  line-height: 1.5;
+  color: var(--alert-color);
+}
+
+.markdown-alert-note { --alert-color: #0969da; }
+.markdown-alert-tip { --alert-color: #1a7f37; }
+.markdown-alert-important { --alert-color: #8250df; }
+.markdown-alert-warning { --alert-color: #9a6700; }
+.markdown-alert-caution { --alert-color: #d1242f; }

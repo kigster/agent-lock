@@ -40,7 +40,7 @@ Gem::Specification.new do |spec|
     ls.readlines("\x0", chomp: true).reject do |f|
       (f == gemspec) ||
         f.start_with?(*%w[bin/ Gemfile .gitignore .rspec spec/ .github/ .rubocop.yml .rubocop_todo.yml .plans .envrc
-                          justfile .yardopts sig/ demo/])
+                          justfile .yardopts sig/ demo/ yard/])
     end
   end
   spec.bindir = "exe"
