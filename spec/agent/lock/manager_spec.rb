@@ -607,4 +607,17 @@ RSpec.describe "surviving a restart", type: :checkout do
 
     expect(manager_for("rey-frontend").note("workflow/**", "sneaking in").status).to eq(:refused)
   end
+
+  # On Redis every read of the store is a SCAN and a GET per lock, inside a
+  # mutex whose lease is not renewed. The sweep reads it once; the conflicts
+  # and the interrupted work share a second read.
+  it "reads the whole store twice for an acquire that succeeds" do
+    manager = manager_for("luke-backend")
+    allow(manager.store).to receive(:all).and_call_original
+
+    aggregate_failures do
+      expect(manager.acquire("workflow/**").status).to eq(:acquired)
+      expect(manager.store).to have_received(:all).twice
+    end
+  end
 end

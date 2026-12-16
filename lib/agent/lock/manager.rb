@@ -315,7 +315,7 @@ module Agent
       # @return [Result]
       def take(scope, intent)
         sweep
-        refusal = why_not(scope)
+        refusal = why_not(scope, store.all)
         refusal = already_mine(refusal.records) if refusal&.status == :already_mine
         return refusal if refusal
 
@@ -332,12 +332,15 @@ module Agent
       def already_mine(records) = renewal.touch_own(records).then { result(:already_mine, it) if it.any? }
 
       # Everything standing between this session and the scope it asked for,
-      # in the order the caller can do something about.
+      # in the order the caller can do something about. One read of the store
+      # answers both the conflicts and the interrupted work: on Redis each
+      # read is a GET per lock, inside a mutex whose lease is not renewed.
       #
       # @param scope [Scope]
+      # @param stored [Array<Record>] the store, read once after the sweep
       # @return [Result, nil] nil when the scope is there to be taken
-      def why_not(scope)
-        blocking, family = conflicts(scope).partition { |record| record.blocks?(identity) }
+      def why_not(scope, stored)
+        blocking, family = conflicts(scope, stored).partition { |record| record.blocks?(identity) }
         own, inherited = family.partition { |record| record.held_by?(identity) }
 
         # First, because no amount of waiting fixes it. Records are keyed by
@@ -357,7 +360,7 @@ module Agent
         covering = covering(scope, own)
         return result(:already_mine, covering) if covering.any?
 
-        interrupted(scope)
+        interrupted(scope, stored)
       end
 
       # @param scope [Scope]
@@ -370,9 +373,10 @@ module Agent
       # caller choose `resume` or `break`.
       #
       # @param scope [Scope]
+      # @param stored [Array<Record>] the store, as already read
       # @return [Result, nil]
-      def interrupted(scope)
-        record = lookup.orphan_on_branch(scope)
+      def interrupted(scope, stored)
+        record = lookup.orphan_on_branch(scope, stored)
         result(:interrupted, [record]) if record
       end
 
@@ -395,9 +399,10 @@ module Agent
       # rebooted should not lock its owner out of their own checkout.
       #
       # @param scope [Scope]
+      # @param stored [Array<Record>] the store, when it has been read already
       # @return [Array<Record>]
-      def conflicts(scope)
-        store.all.select do |record|
+      def conflicts(scope, stored = store.all)
+        stored.select do |record|
           record.active? && record.about?(tree) && record.scope_object.conflicts_with?(scope)
         end
       end

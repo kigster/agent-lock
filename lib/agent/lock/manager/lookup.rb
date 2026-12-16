@@ -80,10 +80,11 @@ module Agent
         # only: work interrupted on another branch is that branch's to resume.
         #
         # @param scope [Scope]
+        # @param stored [Array<Record>] the store, when the caller has read it already
         # @return [Record, nil]
-        def orphan_on_branch(scope)
-          by_id(scope).find(&:orphaned?) ||
-            store.all.find do |record|
+        def orphan_on_branch(scope, stored = store.all)
+          scopes(scope).filter_map { |each| stored.find { it.id == Record.id_for(tree, each) } }.find(&:orphaned?) ||
+            stored.find do |record|
               record.orphaned? && record.lock_key == tree.lock_key &&
                 scopes(scope).any? { record.scope_object.same_as?(it) }
             end
