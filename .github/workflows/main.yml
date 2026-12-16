@@ -30,8 +30,9 @@ jobs:
     # Docker Hub rate-limits anonymous pulls (429 on GitHub's shared runners),
     # so pull Docker's own Official Image as published on Amazon ECR Public.
     # File-backend jobs need no Redis: an empty image skips the service for
-    # them, so their Redis-only specs (about 125) report as pending there.
-    # The redis jobs run every one of them; the count is not a regression.
+    # them, so their Redis-only specs (well over a hundred, and growing)
+    # report as pending there. The redis jobs run every one of them, with
+    # only a couple pending; the file jobs' count is not a regression.
     services:
       redis:
         image: ${{ matrix.backend == 'redis' && 'public.ecr.aws/docker/library/redis:8' || '' }}
