@@ -151,6 +151,11 @@ module Agent
           true
         end
 
+        # `rm_f` swallows its own failure. On Windows a delete succeeds while
+        # a reader has the file open only because {Record.read} opens it with
+        # `File::SHARE_DELETE`; without it, a `release` that raced a `list`
+        # reported success and left the lock behind.
+        #
         # @param record [Record]
         # @return [void]
         def delete(record) = FileUtils.rm_f(record.path || path_for(record.id))
@@ -211,15 +216,17 @@ module Agent
           !stored&.ttl.nil? && stored.lapsed?(stored.ttl)
         end
 
-        # `File.rename` is `MoveFileEx` on Windows, which refuses with
-        # EACCES while any other handle on the target was opened without
-        # `FILE_SHARE_DELETE`, or while another thread is renaming over it.
-        # `list`, `check` and `mine` read lock files outside the mutex, so a
-        # holder's `renew` or `note` failed whenever somebody listed, and a
-        # renew that fails lets a live lock lapse. {Record.read} opens with
-        # `File::SHARE_DELETE`, and what is left is a moment's contention,
-        # waited out here. POSIX replaces an open file without complaint, so
-        # an EACCES there is a real one and is raised at once.
+        # `File.rename` is `MoveFileEx` on Windows, which refuses with EACCES
+        # to replace a file while any other handle is open on it, whatever
+        # that handle's sharing mode (only `FILE_RENAME_FLAG_POSIX_SEMANTICS`
+        # lifts that, and Ruby does not pass it), and while another thread
+        # is renaming over it. `list`, `check` and `mine` read lock files
+        # outside the mutex, so a holder's `renew` or `note` failed whenever
+        # somebody listed, and a renew that fails lets a live lock lapse.
+        # Readers hold a lock for a moment, so the retry here is what gets
+        # the rename through; `File::SHARE_DELETE` in {Record.read} does not
+        # help it, see there. POSIX replaces an open file without complaint,
+        # so an EACCES there is a real one and is raised at once.
         #
         # @param temp [String] the new version, written beside the lock
         # @param path [String] the lock

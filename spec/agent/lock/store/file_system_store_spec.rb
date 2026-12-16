@@ -265,6 +265,43 @@ RSpec.describe Agent::Lock::Store::FileSystemStore, type: :checkout do
     end
   end
 
+  # How NTFS treats a lock somebody is reading, with the reader opening it
+  # as Record.read does.
+  describe "a lock that is open for reading", :windows do
+    let(:scope) { Agent::Lock::Scope.parse("workflow/**", tree: tree) }
+    let(:identity) { Agent::Lock::Identity.new(env: { "AGENT_ID" => "luke-backend" }) }
+    let(:record) { Agent::Lock::Record.build(scope: scope, tree: tree, identity: identity, intent: "installer") }
+    let(:path) { store.path_for(record.id) }
+
+    before { store.create(record) }
+
+    # Without File::SHARE_DELETE the delete is refused, rm_f swallows the
+    # refusal, and release reports success with the file still there.
+    it "is deleted by a release, once the reader lets go" do
+      File.open(path, flags: File::SHARE_DELETE) { store.delete(record) }
+
+      expect(File.exist?(path)).to be(false)
+    end
+
+    # MoveFileEx refuses to replace a file with any handle open on it, so
+    # the update goes through on a retry after the reader closes.
+    it "is rewritten by an update that waits for the reader" do
+      opened = Queue.new
+      reader = Thread.new do
+        File.open(path, flags: File::SHARE_DELETE) do
+          opened << true
+          sleep 0.05
+        end
+      end
+
+      opened.pop
+      store.update(record.with(intent: "renewed"))
+      reader.join
+
+      expect(store.find(scope).intent).to eq("renewed")
+    end
+  end
+
   # @return [Array<Exception>] whatever an update raised, across every thread
   def rewrite_at_once(record, writers:, rounds:)
     gate = Queue.new
