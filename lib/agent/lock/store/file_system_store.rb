@@ -169,13 +169,14 @@ module Agent
           false
         end
 
-        # The file store lives inside one repository's `.git`, so this is
-        # every lock of this repository the identity holds, and nothing
-        # beyond it: unlike Redis, no other repository's locks can be reached.
+        # Every lock of this repository the identity holds, and nothing beyond
+        # it. The store usually lives inside one repository's `.git`, but an
+        # absolute `AGENT_LOCK_DIR` can be shared by several, and their locks
+        # are not this repository's to release: see Tree#repository_of?.
         #
         # @param identity [Identity]
         # @return [Array<Record>]
-        def held_anywhere(identity) = all.select { |record| record.held_by?(identity) }
+        def held_anywhere(identity) = all.select { |record| record.held_by?(identity) && tree.repository_of?(record) }
 
         # @param id [String]
         # @return [String]

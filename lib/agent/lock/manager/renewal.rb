@@ -85,8 +85,9 @@ module Agent
 
         private
 
-        # @return [Array<Record>] the live locks this session signed, on every branch
-        def own = @store.all.select { |record| record.active? && record.signed_by?(@identity) }
+        # @return [Array<Record>] the live locks this session signed, on every
+        #   branch of this repository, see Tree#repository_of?
+        def own = @store.all.select { |record| record.active? && record.signed_by?(@identity) && @lookup.ours?(record) }
       end
     end
   end

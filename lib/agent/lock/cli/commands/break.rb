@@ -41,7 +41,8 @@ module Agent
           # @param record [Record]
           # @return [void]
           def report_broken(record)
-            warn_("BREAKING #{scope_of(record)}, held by #{holder_of(record)} #{branch_and_host(record)}")
+            warn_("BREAKING #{scope_of(record)} in #{printable(record.repo || record.tree)}, " \
+                  "held by #{holder_of(record)} #{branch_and_host(record)}")
             warn_("  intent: #{printable(record.intent, lines: true)}") unless record.intent.empty?
             say("Broken. You are responsible for having announced this first.")
           end

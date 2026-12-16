@@ -82,7 +82,7 @@ RSpec.describe Agent::Lock::CLI do
       command = agent_lock("break docs")
 
       expect([command.exit_status,
-              command.stderr]).to match([0, %r{BREAKING docs/\*\*, held by builder on branch feature-x \(host }])
+              command.stderr]).to match([0, %r{BREAKING docs/\*\* in \S+, held by builder on branch feature-x \(host }])
     end
 
     it "lists the branches and the flag that picks one when several hold it" do

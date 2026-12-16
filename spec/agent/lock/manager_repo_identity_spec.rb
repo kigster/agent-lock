@@ -476,4 +476,31 @@ RSpec.describe Agent::Lock::Manager, type: :checkout do
       end
     end
   end
+
+  # An absolute AGENT_LOCK_DIR can be shared by repositories that have
+  # nothing to do with each other. Each one's verbs stay inside its own.
+  context "with two repositories sharing one AGENT_LOCK_DIR" do
+    let(:gadgets) { checkout_at(File.join(base, "gadgets"), origin: "git@github.com:example/gadgets.git") }
+
+    before { manager_in(gadgets, "builder").acquire("lib/a.rb") }
+
+    it "does not break the other repository's lock on the same path" do
+      aggregate_failures do
+        expect(manager_in(one, "breaker").break_lock("lib/a.rb").status).to eq(:not_found)
+        expect(manager_in(gadgets, "builder").list.records.map(&:scope)).to eq(["lib/a.rb"])
+      end
+    end
+
+    it "releases, renews and gives back only this repository's locks" do
+      widgets = manager_in(one, "builder")
+      widgets.acquire("lib/b.rb")
+
+      aggregate_failures do
+        expect(widgets.renew.records.map(&:repo)).to eq(["github.com/example/widgets"])
+        expect(widgets.release("lib/a.rb").status).to eq(:not_found)
+        expect(widgets.release_all.records.map(&:scope)).to eq(["lib/b.rb"])
+        expect(manager_in(gadgets, "builder").list.records.map(&:scope)).to eq(["lib/a.rb"])
+      end
+    end
+  end
 end

@@ -70,7 +70,7 @@ module Agent
         # @return [Array<Record>]
         def anywhere(scope, branch: nil)
           wanted = scopes(scope)
-          store.all.select { |record| wanted.any? { record.scope_object.same_as?(it) } }
+          store.all.select { |record| ours?(record) && wanted.any? { record.scope_object.same_as?(it) } }
                .select { |record| branch.nil? || record.branch == branch }
                .uniq { [it.id, it.lock_key] }
         end
@@ -88,6 +88,10 @@ module Agent
                 scopes(scope).any? { record.scope_object.same_as?(it) }
             end
         end
+
+        # @param record [Record]
+        # @return [Boolean] whether it belongs to this repository, see Tree#repository_of?
+        def ours?(record) = tree.repository_of?(record)
 
         # @param scope [Scope]
         # @return [Array<Record>] this branch's locks on the path: the scope's own, then its twin's

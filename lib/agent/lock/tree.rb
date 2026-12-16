@@ -83,6 +83,16 @@ module Agent
       # @return [String]
       def repo = @repo ||= origin || root_commit || root
 
+      # Whether a lock belongs to this repository, on any branch, in any
+      # checkout. A file store at a shared absolute `AGENT_LOCK_DIR` holds
+      # several repositories' locks side by side, and `break` in one of them
+      # destroyed another's live lock on the same relative path. A record
+      # that names no repository is matched by the checkout it was taken in.
+      #
+      # @param record [Record]
+      # @return [Boolean]
+      def repository_of?(record) = record.repo ? record.repo == repo : record.tree == root
+
       # @return [String, nil] the origin remote as `host/owner/name`, nil when
       #   the checkout has no origin or is not in git
       def origin
