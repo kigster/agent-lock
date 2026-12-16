@@ -40,7 +40,7 @@ RSpec.describe Agent::Lock::Platform do
       expect([first.pid, first.parent, first.name]).to eq([Process.pid, Process.ppid, platform.command(Process.pid)])
     end
 
-    it "says nothing about a process that is gone" do
+    it "says nothing about a process that is gone", :posix do
       pid = Process.spawn("true")
       Process.wait(pid)
 
