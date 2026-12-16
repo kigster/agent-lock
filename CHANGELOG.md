@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- A `#lapsed?` spec no longer fails when the clock crosses a second boundary ([#99])
+
 ## [5.0.0] - 2026-12-15
 
 Every lock now expires: four hours after its holder last touched it, on every machine and in both stores, and a Redis key expires with its lock. A holder is judged by the node it ran on, not by its host name, and a platform the gem cannot read leaves every lock to that time limit instead of reaping it. A lock belongs to the checkout it was taken in, judged by the directory's own identity rather than the machine's, and Windows is a supported platform. `break` and `release` reach a lock on another branch, and `release-all` gives back everything a session holds in a Redis. Read "Upgrading from 4.0.0" first.
@@ -269,6 +273,7 @@ First release.
 [#94]: https://github.com/kigster/agent-lock/pull/94
 [#95]: https://github.com/kigster/agent-lock/pull/95
 [#98]: https://github.com/kigster/agent-lock/pull/98
+[#99]: https://github.com/kigster/agent-lock/issues/99
 [2.1.0]: https://github.com/kigster/agent-lock/compare/v2.0.1...v2.1.0
 [3.0.0]: https://github.com/kigster/agent-lock/compare/v2.1.0...v3.0.0
 [3.1.0]: https://github.com/kigster/agent-lock/compare/v3.0.0...v3.1.0

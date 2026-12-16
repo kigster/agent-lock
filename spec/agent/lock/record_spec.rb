@@ -123,12 +123,20 @@ RSpec.describe Agent::Lock::Record, type: :checkout do
 
   # A lock's timestamp is the clock of the machine that wrote it.
   describe "#lapsed?" do
+    # The clock stands still on a whole second while the record is written and
+    # again while it is read: the stamp has no sub-second part, so a clock that
+    # kept running would add the truncated fraction and any scheduling delay to
+    # the elapsed time, and a margin of one second would not hold. Each call
+    # builds its own record, so none carries the stamp of an earlier call.
+    #
     # @param seconds [Integer] how far past the record's own limit to look
     # @param node [Hash] where the record says it was written
     # @return [Boolean]
     def lapsed_after?(seconds, **node)
-      written = record.with(ttl: 3600, **node)
-      travel(3600 + seconds)
+      written_at = Time.at(Time.now.to_i).utc
+      allow(Time).to receive(:now).and_return(written_at)
+      written = built("rewriting the installer").with(ttl: 3600, **node)
+      allow(Time).to receive(:now).and_return(written_at + 3600 + seconds)
       written.lapsed?(3600)
     end
 
