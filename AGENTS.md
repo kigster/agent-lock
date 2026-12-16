@@ -27,6 +27,8 @@ Both spec runs and rubocop must be clean. CI (`.github/workflows/main.yml`) runs
 
 A `justfile` exists for the rest (`just lint`, `just test`, `just ci`, `just format`, `just doc`, `just publish`, `just release`). `rake doc` builds the YARD site into the git-ignored `doc/` from `.yardopts` and opens `doc/index.html`; keep `yard stats --list-undoc` at 100% with no warnings.
 
+The YARD site gets GitHub alerts, README images and relative links such as `[CHANGELOG](CHANGELOG.md)` from the published `yard-gfm` and `yard-relative_markdown_links` gems, loaded by `--plugin` lines in `.yardopts`; there is no in-repo YARD code. CI runs `bundle exec yard doc --fail-on-warning` on every PR.
+
 ## The dual-backend test suite
 
 `spec/spec_helper.rb` pins every example to one backend via `AGENT_LOCK_BACKEND`, read from `AGENT_LOCK_TEST_BACKEND` (default `file`). This exists because the library's default backend picks Redis when one answers locally: without the pin, running the suite on a machine with Redis running writes real lock records into that Redis, under whatever tree digest a throwaway checkout hashes to, with nothing to ever clean them up. It has happened.
