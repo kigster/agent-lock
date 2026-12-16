@@ -194,6 +194,62 @@ RSpec.describe Agent::Lock::Store::FileSystemStore, type: :checkout do
 
       expect([errors, store.find(scope).intent]).to match([[], /\Awriter \d, round 24\z/])
     end
+
+    # Windows refuses to rename over a file another handle has open, which
+    # is every `list` that happens to be reading it, so EACCES there is
+    # contention to wait out. Stubbed, since this runs on any platform.
+    context "when the rename over the lock is refused" do
+      let(:scope) { Agent::Lock::Scope.parse("workflow/**", tree: tree) }
+      let(:identity) { Agent::Lock::Identity.new(env: { "AGENT_ID" => "luke-backend" }) }
+      let(:record) { Agent::Lock::Record.build(scope: scope, tree: tree, identity: identity, intent: "installer") }
+      let(:temps) { Dir.glob(File.join(store.dir, "*.tmp")) }
+
+      # The backoff really sleeps: about a second for the example that runs out of tries.
+      before { store.create(record) }
+
+      # @param refusals [Integer] how many renames fail before one goes through
+      def refuse_renames(refusals)
+        tried = 0
+        allow(File).to receive(:rename).and_wrap_original do |original, *paths|
+          (tried += 1) <= refusals ? raise(Errno::EACCES, paths.last) : original.call(*paths)
+        end
+      end
+
+      it "tries again on Windows until it goes through" do
+        allow(Gem).to receive(:win_platform?).and_return(true)
+        refuse_renames(3)
+
+        store.update(record.with(intent: "renewed"))
+
+        aggregate_failures do
+          expect(store.find(scope).intent).to eq("renewed")
+          expect(File).to have_received(:rename).exactly(4).times
+          expect(temps).to be_empty
+        end
+      end
+
+      it "gives up on Windows after a bounded number of tries, leaving no temp file behind" do
+        allow(Gem).to receive(:win_platform?).and_return(true)
+        refuse_renames(Float::INFINITY)
+
+        aggregate_failures do
+          expect { store.update(record.with(intent: "renewed")) }.to raise_error(Errno::EACCES)
+          expect(File).to have_received(:rename).exactly(described_class::RENAME_ATTEMPTS).times
+          expect([temps, store.find(scope).intent]).to eq([[], "installer"])
+        end
+      end
+
+      it "raises at once elsewhere, where a refusal is a real one" do
+        allow(Gem).to receive(:win_platform?).and_return(false)
+        refuse_renames(1)
+
+        aggregate_failures do
+          expect { store.update(record.with(intent: "renewed")) }.to raise_error(Errno::EACCES)
+          expect(File).to have_received(:rename).once
+          expect(temps).to be_empty
+        end
+      end
+    end
   end
 
   # @return [Array<Exception>] whatever an update raised, across every thread

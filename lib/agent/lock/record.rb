@@ -171,10 +171,14 @@ module Agent
           "#{scope.slug}-#{digest}"
         end
 
+        # Opened with `File::SHARE_DELETE`, which is 0 on POSIX: on Windows a
+        # reader that leaves it out makes the holder's rename over the same
+        # file fail, see FileSystemStore#update.
+        #
         # @param path [String]
         # @return [Record, nil] nil for a file this gem did not write
         def read(path)
-          parse(File.read(path), path: path)
+          parse(File.read(path, flags: File::SHARE_DELETE), path: path)
         rescue Errno::ENOENT, Errno::EISDIR
           nil
         end

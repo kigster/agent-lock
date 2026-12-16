@@ -22,6 +22,10 @@ module Agent
         # write, so anything near this is somebody stuck, not somebody busy.
         MUTEX_TIMEOUT = 15
 
+        # How often {#update} tries to rename over a lock that Windows says
+        # is in use, about a second in all before it gives up.
+        RENAME_ATTEMPTS = 20
+
         attr_reader :tree
 
         # @param tree [Tree] the checkout whose store directory holds the locks
@@ -129,6 +133,8 @@ module Agent
         # @param record [Record]
         # @return [Boolean] false when the lock was gone or had lapsed, and
         #   nothing was written
+        # @raise [Errno::EACCES] on Windows, when the lock stayed open
+        #   elsewhere through every attempt in {RENAME_ATTEMPTS}
         # rubocop:disable-next Naming/PredicateMethod
         def update(record)
           path = record.path || path_for(record.id)
@@ -136,7 +142,7 @@ module Agent
 
           temp = "#{path}.#{Process.pid}.#{SecureRandom.hex(6)}.tmp"
           File.write(temp, record.to_markdown)
-          File.rename(temp, path)
+          replace(temp, path)
           true
         end
 
@@ -195,6 +201,38 @@ module Agent
         def lapsed?(path)
           stored = Record.read(path)
           !stored&.ttl.nil? && stored.lapsed?(stored.ttl)
+        end
+
+        # `File.rename` is `MoveFileEx` on Windows, which refuses with
+        # EACCES while any other handle on the target was opened without
+        # `FILE_SHARE_DELETE`, or while another thread is renaming over it.
+        # `list`, `check` and `mine` read lock files outside the mutex, so a
+        # holder's `renew` or `note` failed whenever somebody listed, and a
+        # renew that fails lets a live lock lapse. {Record.read} opens with
+        # `File::SHARE_DELETE`, and what is left is a moment's contention,
+        # waited out here. POSIX replaces an open file without complaint, so
+        # an EACCES there is a real one and is raised at once.
+        #
+        # @param temp [String] the new version, written beside the lock
+        # @param path [String] the lock
+        # @return [void]
+        # @raise [Errno::EACCES] when the rename never went through; the
+        #   temp file is removed first
+        def replace(temp, path)
+          attempts = RENAME_ATTEMPTS
+          delay = 0.005
+          begin
+            File.rename(temp, path)
+          rescue Errno::EACCES
+            if Gem.win_platform? && (attempts -= 1).positive?
+              sleep(delay * rand(1.0..2.0))
+              delay = [delay * 2, 0.05].min
+              retry
+            end
+
+            FileUtils.rm_f(temp)
+            raise
+          end
         end
 
         # Polls with a non-blocking flock rather than blocking on it, because
