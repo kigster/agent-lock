@@ -23,6 +23,12 @@ module Agent
     # decisions here and the wording in the commands is what lets the whole
     # lifecycle be tested without capturing output.
     class Manager
+      # The statuses the CLI exits 1 on: the lock was not there, not yours,
+      # or not to be taken. `:none_held` is a bare `renew` that found
+      # nothing of this session's to renew, which exited 0 and let an agent
+      # that reached the wrong store believe its locks were safe.
+      FAILING = %i[held refused not_found none_held interrupted parent_scope occupied ambiguous].freeze
+
       # What every Manager verb returns.
       #
       # @!attribute [r] status
@@ -33,7 +39,7 @@ module Agent
       #   @return [String, nil] a warning worth printing, such as a partial freeze
       Result = Data.define(:status, :records, :message) do
         # @return [Integer] what the process should exit with
-        def code = %i[held refused not_found interrupted parent_scope occupied ambiguous].include?(status) ? 1 : 0
+        def code = FAILING.include?(status) ? 1 : 0
 
         # @return [Record, nil] the one record most results are about
         def record = records.first
@@ -145,7 +151,8 @@ module Agent
       # @param path [String, nil] one lock; nil renews every lock this
       #   session signed in this repository
       # @return [Result] :renewed with the records as written, :not_found,
-      #   :refused for somebody else's lock, or :interrupted for an orphan
+      #   :refused for somebody else's lock, :interrupted for an orphan, or,
+      #   with no path, :none_held when this session holds no lock here
       def renew(path = nil)
         scope = path && Scope.parse(path, tree: tree)
         exclusively do
