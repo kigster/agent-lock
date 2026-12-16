@@ -110,6 +110,11 @@ jobs:
           bundler-cache: true
       - name: Build the YARD site
         run: bundle exec yard doc --fail-on-warning
+      # yard/relative_links.rb rewrites README's [CHANGELOG](CHANGELOG.md) to
+      # the page YARD built. A link left unrewritten is plain HTML to YARD and
+      # raises no warning, so only this check notices the hook stopped working.
+      - name: Require README's CHANGELOG link to point at its YARD page
+        run: grep -q 'href="file.CHANGELOG.html"' doc/index.html
       - name: Require 100% YARD documentation
         run: |
           stats="$(bundle exec yard stats --list-undoc)"
