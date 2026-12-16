@@ -54,10 +54,17 @@ module Agent
           records.flat_map { |record| record.signed_by?(@identity) ? touch([record]) : [record] }
         end
 
-        # @param record [Record]
+        # @param record [Record, nil] the lock the note is for, as found
         # @param text [String]
-        # @return [Record] the record with the note in it, touched, not yet written
-        def noted(record, text) = record.note(text).with(ttl: ttl_for(record))
+        # @return [Array(Symbol, Array<Record>)] `:noted`, `:refused` for
+        #   another's lock, or `:not_found`, also when it went before the write
+        def note(record, text)
+          return [:not_found, []] if record.nil?
+          return [:refused, [record]] unless record.held_by?(@identity)
+
+          updated = record.note(text).with(ttl: ttl_for(record))
+          @store.update(updated) ? [:noted, [updated]] : [:not_found, []]
+        end
 
         # @param record [Record]
         # @return [Integer] the limit a touch writes into `record`

@@ -62,6 +62,14 @@ RSpec.describe Agent::Lock::Manager, type: :checkout do
       end
     end
 
+    # What a holder sees: a lapsed lock the sweep has not removed yet is over.
+    it "answers not found to a note on a lapsed lock, and does not bring it back" do
+      luke.acquire("workflow/**")
+      travel(past_limit)
+
+      expect([luke.note("workflow/**", "late").status, rey.list.records]).to eq([:not_found, []])
+    end
+
     it "drops a lapsed lock with notes in it, as Redis drops its key" do
       luke.acquire("workflow/**")
       luke.note("workflow/**", "halfway")

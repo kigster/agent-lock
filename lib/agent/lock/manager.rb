@@ -175,6 +175,9 @@ module Agent
 
       # Write a line into a lock this session holds, so that a machine coming
       # back up has something better than the diff to work out where it was.
+      # Sweeps first, as renew and resume do: a lock past its limit is over,
+      # even while its Redis key stands (see RedisStore#expiry), and a late
+      # note must not bring it back.
       #
       # @param path [String]
       # @param text [String]
@@ -182,12 +185,8 @@ module Agent
       def note(path, text)
         scope = Scope.parse(path, tree: tree)
         exclusively do
-          record = lookup.locate(scope, prefer: ->(found) { found.held_by?(identity) })
-          next result(:not_found, []) if record.nil?
-          next result(:refused, [record]) unless record.held_by?(identity)
-
-          updated = renewal.noted(record, text)
-          store.update(updated) ? result(:noted, [updated]) : result(:not_found, [])
+          sweep
+          result(*renewal.note(lookup.locate(scope, prefer: ->(found) { found.held_by?(identity) }), text))
         end
       end
 
