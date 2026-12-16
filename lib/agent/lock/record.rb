@@ -366,6 +366,19 @@ module Agent
       # @return [Boolean]
       def files_in?(checkout) = Locality.judge(self, checkout.root) == true
 
+      # Whether the machine that took this lock is this one: the machine id
+      # when both sides have one, else the host name. The fallback where the
+      # directory cannot be compared, and what tells a person whether the
+      # checkout a lock names is on this machine or on another.
+      #
+      # @return [Boolean]
+      def same_host?
+        here = Platform.current.machine
+        return machine == here if present?(machine) && present?(here)
+
+        host == Socket.gethostname
+      end
+
       # Two different questions, deliberately not one.
       #
       # Ownership answers "may I release this, write notes in it, and does
@@ -538,17 +551,6 @@ module Agent
       def located_at?(root)
         answer = Locality.judge(self, root)
         answer.nil? ? tree == root && same_host? : answer
-      end
-
-      # The fallback when the directory cannot be compared: the machine id
-      # when both sides have one, else the host name.
-      #
-      # @return [Boolean]
-      def same_host?
-        here = Platform.current.machine
-        return machine == here if present?(machine) && present?(here)
-
-        host == Socket.gethostname
       end
 
       # @param value [String, nil]
