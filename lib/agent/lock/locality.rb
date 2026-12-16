@@ -23,14 +23,21 @@ module Agent
     # mounts of their own, and so devices of their own.
     #
     # A reboot ends the kernel, and device numbers need not survive it, so
-    # a lock from an earlier boot is local only by the same evidence
-    # liveness takes a reboot on (Record#node, `machine`), at the same path,
-    # with the same inode. Without that, a holder killed by the reboot left
-    # its files frozen and no lock to thaw them from.
+    # a lock from an earlier boot is local only on the same `machine` (the
+    # evidence liveness takes a reboot on, see Record#node), at the same
+    # path, with the same inode. Without that, a holder killed by the reboot
+    # left its files frozen and no lock to thaw them from.
     #
-    # Anything unreadable, on either side, is not local: a lock an older gem
-    # wrote without the mark, a platform that cannot read a boot id, a root
-    # that cannot be stat'ed, an inode the filesystem reports as 0.
+    # The answer has three values, because its callers need opposite
+    # defaults when it cannot be told. A thaw acts only on a yes: clearing
+    # flags on files that may be somebody else's is the harm. Blocking and
+    # ownership fall back to the path and the host (see Record#local_to?):
+    # a lock taken in this checkout must not stop blocking it after a
+    # branch switch just because a platform cannot read a boot id. Nothing
+    # can be told from a lock an older gem wrote without the mark, a
+    # platform that cannot read a boot id, a root that cannot be stat'ed,
+    # an inode the filesystem reports as 0, or another boot with a
+    # `machine` missing on either side.
     module Locality
       # The directory a lock was taken in, as one kernel knows it.
       #
@@ -54,21 +61,40 @@ module Agent
       # @param root [String] the root of a checkout, absolute
       # @param platform [Platform::Posix, Platform::Unknown]
       # @return [String, nil] what a lock taken there records; nil when it
-      #   cannot be read, which no reader takes for local
+      #   cannot be read, which leaves {.judge} unable to tell
       def of(root, platform = Platform.current) = read(root, platform)&.to_s
 
       # @param record [Record]
       # @param root [String] the root of a checkout, absolute
       # @param platform [Platform::Posix, Platform::Unknown]
-      # @return [Boolean] whether `record` was taken in the directory at `root`
-      def local?(record, root, platform = Platform.current)
+      # @return [Boolean, nil] whether `record` was taken in the directory at
+      #   `root`; nil when that cannot be told
+      def judge(record, root, platform = Platform.current)
         there = parse(record.tree_id)
         here = read(root, platform)
-        return false if there.nil? || here.nil? || there.inode != here.inode
-        return there.device == here.device if there.boot == here.boot
+        return nil if there.nil? || here.nil?
+        return there.device == here.device && there.inode == here.inode if there.boot == here.boot
 
-        record.tree == root && record.node(platform) == :rebooted
+        same_machine(record, platform) && record.tree == root && there.inode == here.inode
       end
+
+      # Another boot is this machine's own earlier one when both sides name
+      # the same `machine`. That carries the pid namespace on Linux, so a
+      # container is never taken for an earlier boot of another.
+      #
+      # @param record [Record]
+      # @param platform [Platform::Posix, Platform::Unknown]
+      # @return [Boolean, nil] nil when either side has no machine to compare
+      def same_machine(record, platform)
+        here = platform.machine
+        return nil if blank?(record.machine) || blank?(here)
+
+        record.machine == here
+      end
+
+      # @param value [String, nil]
+      # @return [Boolean]
+      def blank?(value) = value.to_s.strip.empty?
 
       # @param text [String, nil] as Record#tree_id holds it
       # @return [Mark, nil] nil for nothing, or for anything else it cannot read
@@ -94,7 +120,7 @@ module Agent
       rescue SystemCallError
         nil
       end
-      private_class_method :read
+      private_class_method :read, :same_machine, :blank?
     end
   end
 end

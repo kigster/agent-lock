@@ -393,6 +393,27 @@ RSpec.describe Agent::Lock::Manager, type: :checkout do
       expect(manager_in(one, "agent-two").acquire("lib/a.rb", intent: "fixing a").status).to eq(:held)
     end
 
+    # FreeBSD, and Windows for now: no boot id, so no lock records where
+    # its checkout is, and the path and the host have to say it.
+    context "when the platform cannot read a boot id" do
+      before { Agent::Lock::Platform.current = Agent::Lock::Platform::Unknown.new }
+      after { Agent::Lock::Platform.current = nil }
+
+      it "still blocks this checkout after it switches branches" do
+        manager_in(one, "agent-one").acquire("lib/**", intent: "rewriting lib")
+        git(one, "checkout", "-q", "-b", "feature")
+
+        expect(manager_in(one, "agent-two").acquire("lib/a.rb", intent: "fixing a").status).to eq(:held)
+      end
+
+      it "lets a session release its lock after switching branches" do
+        manager_in(one, "agent-one").acquire("lib/**", intent: "rewriting lib")
+        git(one, "checkout", "-q", "-b", "feature")
+
+        expect(manager_in(one, "agent-one").release("lib/**").status).to eq(:released)
+      end
+    end
+
     it "respects a lock written before repo and branch were recorded, in its own checkout" do
       first = manager_in(one, "agent-one")
       first.acquire("lib/**", intent: "rewriting lib")

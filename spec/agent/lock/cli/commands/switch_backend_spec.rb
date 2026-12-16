@@ -184,6 +184,18 @@ RSpec.describe Agent::Lock::CLI::Commands::SwitchBackend do
 
       expect([refused.exit_status, switched.exit_status, bound_to]).to eq([1, 0, "file"])
     end
+
+    # No boot id, so no lock records where its checkout is: the path and
+    # the host still have to keep the guard up.
+    it "still refuses on a platform that cannot read a boot id" do
+      skip "no Redis on #{url}" unless redis_up
+      Agent::Lock::Platform.current = Agent::Lock::Platform::Unknown.new
+      agent_lock("acquire workflow -u #{url}")
+
+      expect(agent_lock("switch-backend filesystem").exit_status).to eq(1)
+    ensure
+      Agent::Lock::Platform.current = nil
+    end
   end
 
   describe "a Redis URL on a tree that is already on Redis" do

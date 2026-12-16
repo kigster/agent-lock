@@ -16,11 +16,11 @@ module Agent
       # that neither `release` nor `break` could find anything to thaw. The
       # thaw goes to the root the record names instead.
       #
-      # Only where that root is the very directory the lock was taken in (see
-      # Locality). Files on another filesystem cannot be reached from here,
-      # and their list must not be applied to this one: the same relative
-      # path here is a different file, which may be frozen under a lock of
-      # its own.
+      # Only where that root is provably the very directory the lock was
+      # taken in (see Record#files_in?), never on a guess. Files on another
+      # filesystem cannot be reached from here, and their list must not be
+      # applied to this one: the same relative path here is a different
+      # file, which may be frozen under a lock of its own.
       module Thaw
         # The root a record names, exactly as it was written, answering the
         # one thing {Freeze} asks of a tree. Deliberately not a {Tree}, which
@@ -62,7 +62,7 @@ module Agent
           return nil if record.tree.nil?
 
           home = Checkout.new(root: record.tree)
-          home if record.local_to?(home)
+          home if record.files_in?(home)
         end
       end
     end

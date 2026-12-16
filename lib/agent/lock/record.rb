@@ -9,6 +9,7 @@ require_relative "ttl"
 require "yaml"
 require "time"
 require "digest"
+require "socket"
 
 module Agent
   module Lock
@@ -337,22 +338,33 @@ module Agent
       # @return [Boolean]
       def about?(checkout) = lock_key == checkout.lock_key || local_to?(checkout)
 
-      # Whether this lock was taken in this very checkout: the same directory
-      # on the same filesystem, from whichever namespace or container, see
-      # {Locality}. Only then do its frozen paths name files here: the same
-      # relative path in another checkout, or at the same path on another
-      # filesystem, is a different file.
+      # Whether this lock was taken in this very checkout, for blocking and
+      # ownership: the same directory on the same filesystem, from whichever
+      # namespace or container, see {Locality}. Where that cannot be told,
+      # the same path on the same host, which errs toward blocking: a
+      # checkout that switched branch must still be held by its own lock on
+      # a platform that cannot read a boot id.
       #
       # @param checkout [Tree, #root]
       # @return [Boolean]
-      def local_to?(checkout) = Locality.local?(self, checkout.root)
+      def local_to?(checkout) = located_at?(checkout.root)
 
       # Whether this lock was taken in one of these checkouts, which is
       # {#local_to?} for every worktree of a repository at once.
       #
       # @param roots [Array<String>] see Tree#worktree_roots
       # @return [Boolean]
-      def taken_in?(roots) = roots.any? { |root| Locality.local?(self, root) }
+      def taken_in?(roots) = roots.any? { |root| located_at?(root) }
+
+      # Whether this lock was provably taken in this very checkout, with no
+      # guess behind the answer. Only then do its frozen paths name files
+      # here: the same relative path in another checkout, or at the same
+      # path on another filesystem, is a different file, which may be frozen
+      # under a lock of its own.
+      #
+      # @param checkout [Tree, #root]
+      # @return [Boolean]
+      def files_in?(checkout) = Locality.judge(self, checkout.root) == true
 
       # Two different questions, deliberately not one.
       #
@@ -519,6 +531,25 @@ module Agent
       # @param identity [Identity]
       # @return [Boolean]
       def descendant_of?(identity) = !parent_agent_id.nil? && parent_agent_id == identity.id
+
+      # @param root [String]
+      # @return [Boolean] {Locality}'s answer, or {#same_host?} at the same path
+      #   when it cannot tell
+      def located_at?(root)
+        answer = Locality.judge(self, root)
+        answer.nil? ? tree == root && same_host? : answer
+      end
+
+      # The fallback when the directory cannot be compared: the machine id
+      # when both sides have one, else the host name.
+      #
+      # @return [Boolean]
+      def same_host?
+        here = Platform.current.machine
+        return machine == here if present?(machine) && present?(here)
+
+        host == Socket.gethostname
+      end
 
       # @param value [String, nil]
       # @return [Boolean]

@@ -55,7 +55,7 @@ RSpec.describe Agent::Lock::Locality do
     it "is local, though the two do not share a machine or a process table" do
       aggregate_failures do
         expect([record.machine, record.boot_session]).not_to eq([namespace(2).machine, namespace(2).boot_session])
-        expect(described_class.local?(record, checkout, namespace(2))).to be(true)
+        expect(described_class.judge(record, checkout, namespace(2))).to be(true)
       end
     end
 
@@ -64,7 +64,7 @@ RSpec.describe Agent::Lock::Locality do
       mounted = File.join(tmp, "mounted")
       File.symlink(checkout, mounted)
 
-      expect(described_class.local?(record.with(tree: mounted), checkout, namespace(2))).to be(true)
+      expect(described_class.judge(record.with(tree: mounted), checkout, namespace(2))).to be(true)
     end
 
     it "is local through Record#local_to? on this machine's own kernel" do
@@ -92,7 +92,7 @@ RSpec.describe Agent::Lock::Locality do
       mark = described_class.parse(record.tree_id)
       sibling = record.with(tree_id: mark.with(device: mark.device + 1).to_s)
 
-      expect(described_class.local?(sibling, checkout, namespace(1))).to be(false)
+      expect(described_class.judge(sibling, checkout, namespace(1))).to be(false)
     end
 
     # The old directory is kept, so its inode cannot be handed to the new one.
@@ -100,7 +100,7 @@ RSpec.describe Agent::Lock::Locality do
       File.rename(checkout, File.join(tmp, "moved-away"))
       FileUtils.mkdir_p(checkout)
 
-      expect(described_class.local?(record, checkout, namespace(1))).to be(false)
+      expect(described_class.judge(record, checkout, namespace(1))).to be(false)
     end
 
     # Images bake /etc/machine-id in, so containers on two hosts can share
@@ -109,8 +109,8 @@ RSpec.describe Agent::Lock::Locality do
       elsewhere = namespace(2, boot: "boot-of-another-host")
 
       aggregate_failures do
-        expect(described_class.local?(taken_in(checkout, elsewhere), checkout, namespace(1))).to be(false)
-        expect(described_class.local?(record, checkout, elsewhere)).to be(false)
+        expect(described_class.judge(taken_in(checkout, elsewhere), checkout, namespace(1))).to be(false)
+        expect(described_class.judge(record, checkout, elsewhere)).to be(false)
       end
     end
   end
@@ -125,18 +125,18 @@ RSpec.describe Agent::Lock::Locality do
     it "is local at the same path, with the same inode, whatever the device is now" do
       mark = described_class.parse(record.tree_id)
 
-      expect(described_class.local?(record.with(tree_id: mark.with(device: 0).to_s), checkout, rebooted)).to be(true)
+      expect(described_class.judge(record.with(tree_id: mark.with(device: 0).to_s), checkout, rebooted)).to be(true)
     end
 
     it "is not local at another path" do
       mounted = File.join(tmp, "mounted")
       File.symlink(checkout, mounted)
 
-      expect(described_class.local?(record, mounted, rebooted)).to be(false)
+      expect(described_class.judge(record, mounted, rebooted)).to be(false)
     end
 
     it "is not local from another machine" do
-      expect(described_class.local?(record, checkout, namespace(4_026_531_836, machine: "machine-2"))).to be(false)
+      expect(described_class.judge(record, checkout, namespace(4_026_531_836, machine: "machine-2"))).to be(false)
     end
   end
 
@@ -144,28 +144,65 @@ RSpec.describe Agent::Lock::Locality do
     let(:checkout) { directory("workspace") }
     let!(:record) { taken_in(checkout, namespace(1)) }
 
-    it "is not local when the lock has none, as when its writer could not read one" do
+    it "cannot tell when the lock has none, as when its writer could not read one" do
       aggregate_failures do
         expect(taken_in(checkout, namespace(1, boot: nil)).tree_id).to be_nil
-        expect(described_class.local?(record.with(tree_id: nil), checkout, namespace(1))).to be(false)
+        expect(described_class.judge(record.with(tree_id: nil), checkout, namespace(1))).to be_nil
       end
     end
 
-    it "is not local when the lock's makes no sense" do
-      expect(described_class.local?(record.with(tree_id: "not an identity"), checkout, namespace(1))).to be(false)
+    it "cannot tell when the lock's makes no sense" do
+      expect(described_class.judge(record.with(tree_id: "not an identity"), checkout, namespace(1))).to be_nil
     end
 
-    it "is not local when this side cannot read its kernel" do
+    it "cannot tell when this side cannot read its kernel" do
       aggregate_failures do
-        expect(described_class.local?(record, checkout, namespace(1, boot: nil))).to be(false)
-        expect(described_class.local?(record, checkout, Agent::Lock::Platform::Unknown.new)).to be(false)
+        expect(described_class.judge(record, checkout, namespace(1, boot: nil))).to be_nil
+        expect(described_class.judge(record, checkout, Agent::Lock::Platform::Unknown.new)).to be_nil
       end
     end
 
-    it "is not local when the directory is not there to read" do
+    it "cannot tell when the directory is not there to read" do
       FileUtils.rm_rf(checkout)
 
-      expect(described_class.local?(record, checkout, namespace(1))).to be(false)
+      expect(described_class.judge(record, checkout, namespace(1))).to be_nil
+    end
+
+    it "cannot tell an earlier boot from another host when either side has no machine" do
+      earlier = record.with(tree_id: described_class.of(checkout, namespace(1, boot: "boot-0")), machine: nil)
+
+      expect(described_class.judge(earlier, checkout, namespace(1))).to be_nil
+    end
+  end
+
+  # Blocking and ownership must not lose a lock this checkout took just
+  # because a boot id cannot be read; a thaw must not act on a guess.
+  describe "a record whose locality cannot be told" do
+    after { Agent::Lock::Platform.current = nil }
+
+    let(:checkout) { directory("workspace") }
+    let(:here) { Agent::Lock::Tree.for(checkout) }
+    let(:record) do
+      Agent::Lock::Record.build(scope: Agent::Lock::Scope.parse("lib/**", tree: here), tree: here,
+                                identity: identity, intent: "x")
+    end
+
+    before { Agent::Lock::Platform.current = Agent::Lock::Platform::Unknown.new }
+
+    it "is local to the checkout at its path on its host, and has no files there to thaw" do
+      aggregate_failures do
+        expect(record.tree_id).to be_nil
+        expect([record.local_to?(here), record.taken_in?([here.root])]).to eq([true, true])
+        expect(record.files_in?(here)).to be(false)
+      end
+    end
+
+    it "is not local at the same path on another host" do
+      expect(record.with(host: "another-machine").local_to?(here)).to be(false)
+    end
+
+    it "is not local at another path" do
+      expect(record.local_to?(Agent::Lock::Tree.for(directory("elsewhere")))).to be(false)
     end
   end
 
