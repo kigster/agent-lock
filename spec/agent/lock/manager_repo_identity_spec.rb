@@ -491,6 +491,20 @@ RSpec.describe Agent::Lock::Manager, type: :checkout do
       end
     end
 
+    # The repository a lock names can change under it: here origin is added
+    # after the lock was taken, so the name went from a root commit to a URL.
+    it "still renews and gives back a lock taken in this checkout before its origin was set" do
+      bare = checkout_at(File.join(base, "bare"), origin: nil)
+      manager_in(bare, "builder").acquire("lib/a.rb")
+      git(bare, "remote", "add", "origin", "git@github.com:example/bare.git")
+      later = manager_in(bare, "builder")
+
+      aggregate_failures do
+        expect(later.renew.records.map(&:scope)).to eq(["lib/a.rb"])
+        expect(later.release_all.records.map(&:scope)).to eq(["lib/a.rb"])
+      end
+    end
+
     it "releases, renews and gives back only this repository's locks" do
       widgets = manager_in(one, "builder")
       widgets.acquire("lib/b.rb")
