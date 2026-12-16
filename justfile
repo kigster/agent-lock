@@ -87,8 +87,8 @@ doc:
 #
 # `rake permissions` must run first: a checkout under umask 027 has its files
 # at 0640, `gem build` packs those modes as they are, and a system-wide install
-# then cannot read `agent/lock` for anyone but the installer. Its `clean`
-# prerequisite empties pkg/, so the directory is created after it runs.
+# then cannot read `agent/lock` for anyone but the installer. It touches only
+# the files the gem packs, so an untracked .env keeps its mode.
 #
 # The check reads the packed data.tar.gz back, so it fails the recipe whether
 # the permissions step was skipped, broken, or bypassed.
