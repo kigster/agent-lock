@@ -3,6 +3,7 @@
 require "socket"
 require_relative "redis_store"
 require_relative "../record"
+require_relative "../ttl"
 
 module Agent
   module Lock
@@ -173,6 +174,16 @@ module Agent
         #   this version neither lists nor reaps; `release-all` clears its own
         def legacy_count = client.scan_each(match: "#{LEGACY_PREFIX}*").to_a.uniq.size
 
+        # A lock past its limit is "lapsed", whatever its holder is doing.
+        # `show` never sweeps, and the key of a lock that froze files outlives
+        # it by Ttl::ENFORCED_GRACE so a sweep can still thaw them; listed
+        # by its holder alone, it looked held for up to a day after the next
+        # `check` would have answered free.
+        #
+        # @param record [Record]
+        # @return [String] "lapsed", or what {.holder} answers
+        def self.alive(record) = record.lapsed?(Ttl::DEFAULT) ? "lapsed" : holder(record)
+
         # Whether the holder can be checked from this machine, and the answer.
         #
         # A pid in another process table cannot be asked. Reporting it alive
@@ -180,7 +191,7 @@ module Agent
         #
         # @param record [Record]
         # @return [String] "yes", "no", or "unknown"
-        def self.alive(record)
+        def self.holder(record)
           return "no" if record.node == :rebooted && record.pid
           return "unknown" unless record.node == :same_boot && record.pid
 

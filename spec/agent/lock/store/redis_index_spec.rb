@@ -128,6 +128,18 @@ RSpec.describe Agent::Lock::Store::RedisIndex, type: :checkout do
     expect([record, record.with(pid: nil)].map { described_class.alive(it) }).to eq(%w[no unknown])
   end
 
+  # A lock that froze files keeps its key a day past its limit, so a sweep
+  # can still thaw them. `show` does not sweep, and must not call it held.
+  it "says lapsed for a lock past its limit whose key is still there" do
+    planted = plant(checkout, "git@github.com:kigster/laser-cutter.git", "lib/**", "luke")
+    store = Agent::Lock::Store::RedisStore.new(planted, client: redis)
+    record = store.all.first
+    store.update(record.with(frozen_paths: ["lib/a.rb"]))
+    travel(record.ttl + Agent::Lock::Record::CLOCK_SKEW + 1)
+
+    expect(index.locks("kigster/laser-cutter").map { described_class.alive(it.record) }).to eq(["lapsed"])
+  end
+
   it "is what the facade returns" do
     plant(checkout, "git@github.com:kigster/laser-cutter.git", "docs/**", "rey")
     facade = Agent::Lock::Facade.new(strategies: %w[file])
