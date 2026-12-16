@@ -67,18 +67,44 @@ module Agent
 
         private
 
+        # Nothing printed means the process is gone only when this `ps`
+        # answers the question at all. One that rejects the options (BusyBox,
+        # on Alpine) prints nothing for every pid, and reading that as "gone"
+        # reaped every live holder's lock.
+        #
         # @param pid [Integer, nil]
         # @param field [String] a `ps -o` keyword, e.g. "comm"
         # @param env [Hash{String => String}] set for `ps` on top of the caller's own
         # @return [String, nil] the field, or nil for a process that is gone
-        # @raise [Unanswerable] when `ps` cannot run
+        # @raise [Unanswerable] when `ps` cannot run, or does not answer `field`
         def ps(pid, field, env: {})
           return nil if pid.nil?
 
-          out = IO.popen(env, ["ps", "-p", pid.to_s, "-o", "#{field}="], err: File::NULL, &:read).to_s.strip
-          out.empty? ? nil : out
+          out = query(pid, field, env)
+          return out unless out.empty?
+          return nil if answers?(field, env)
+
+          raise Unanswerable, "ps does not answer -o #{field}="
         rescue SystemCallError => e
           raise Unanswerable, "cannot run ps: #{e.message}"
+        end
+
+        # @param pid [Integer]
+        # @param field [String]
+        # @param env [Hash{String => String}]
+        # @return [String] what `ps` printed, stripped
+        def query(pid, field, env)
+          IO.popen(env, ["ps", "-p", pid.to_s, "-o", "#{field}="], err: File::NULL, &:read).to_s.strip
+        end
+
+        # Asked once per field, of this very process, which is certainly running.
+        #
+        # @param field [String]
+        # @param env [Hash{String => String}]
+        # @return [Boolean] whether this `ps` answers `field`
+        def answers?(field, env)
+          @answers ||= {}
+          @answers.fetch(field) { @answers[field] = !query(Process.pid, field, env).empty? }
         end
 
         # Runs a command once per process and keeps its answer.

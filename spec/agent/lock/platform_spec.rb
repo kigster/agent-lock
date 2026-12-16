@@ -43,6 +43,17 @@ RSpec.describe Agent::Lock::Platform do
       end
     end
 
+    # A `ps` that rejects the options (BusyBox) prints nothing for every pid.
+    it "cannot tell, rather than gone, when ps answers nothing even for this process" do
+      allow(IO).to receive(:popen).and_return("")
+
+      aggregate_failures do
+        expect { platform.command(Process.pid) }.to raise_error(Agent::Lock::Platform::Unanswerable, /-o comm=/)
+        Agent::Lock::Platform.current = platform
+        expect(Agent::Lock::ProcessInfo.alive?(12_345, started_at: "2026-01-01T00:00:00Z")).to be_nil
+      end
+    end
+
     it "knows a login shell for a shell" do
       expect(%w[zsh -bash ruby].map { platform.shell?(it) }).to eq([true, true, false])
     end
