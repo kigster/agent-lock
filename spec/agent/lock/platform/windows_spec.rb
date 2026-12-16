@@ -152,17 +152,17 @@ RSpec.describe Agent::Lock::Platform::Windows do
   end
 
   describe "the node" do
-    it "names the machine by its MachineGuid, read once" do
+    it "names the machine by its MachineGuid, hashed, and reads it once" do
       2.times { platform.machine }
 
       aggregate_failures do
-        expect(platform.machine).to eq("5c1f-guid")
+        expect(platform.machine).to eq(Agent::Lock::Platform::Posix.fingerprint("5c1f-guid"))
         expect(api).to have_received(:machine_guid).once
       end
     end
 
     it "names the boot session by the machine and its boot time" do
-      expect(platform.boot_session).to eq("5c1f-guid/1234")
+      expect(platform.boot_session).to eq("#{Agent::Lock::Platform::Posix.fingerprint("5c1f-guid")}/1234")
     end
 
     it "has no boot session when the boot time cannot be read" do

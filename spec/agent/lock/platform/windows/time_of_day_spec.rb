@@ -27,6 +27,6 @@ RSpec.describe Agent::Lock::Platform::Windows::TimeOfDay do
       Agent::Lock::Platform::Windows.new(api: api).boot_session
     end
 
-    expect(sessions.uniq).to eq(["5c1f-guid/#{booted}"])
+    expect(sessions.uniq).to eq(["#{Agent::Lock::Platform::Posix.fingerprint("5c1f-guid")}/#{booted}"])
   end
 end

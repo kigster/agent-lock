@@ -84,8 +84,9 @@ module Agent
           end
         end
 
-        # @return [String, nil] `MachineGuid`, the same across reboots
-        def machine = remember(:machine) { @api.machine_guid }
+        # @return [String, nil] `MachineGuid`, hashed (see Posix.fingerprint):
+        #   the same across reboots, and never the GUID itself
+        def machine = remember(:machine) { Posix.fingerprint(@api.machine_guid) }
 
         # A scope typed with backslashes (`lib\billing\**`) is the same
         # scope as with slashes. A drive letter (`C:/repo/lib`) needs nothing:

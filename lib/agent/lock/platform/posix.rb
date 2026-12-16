@@ -28,6 +28,14 @@ module Agent
         # a shared Redis, or in `--json`, would publish it.
         MACHINE_KEY = "agent-lock machine"
 
+        # Every platform's `machine` goes through this, Windows included, so
+        # no raw machine id is ever written into a lock.
+        #
+        # @param id [String, nil] a raw machine id
+        # @return [String, nil] its HMAC-SHA256 under {MACHINE_KEY}, 32 hex
+        #   digits: equal for equal ids, and not the id
+        def self.fingerprint(id) = id && OpenSSL::HMAC.hexdigest("SHA256", MACHINE_KEY, id)[0, 32]
+
         # `ps -o lstart=` under {FIXED_CLOCK}, e.g. "Sat Nov 28 21:57:53 2026".
         LSTART = /\A[A-Z][a-z]{2} (?<month>[A-Z][a-z]{2}) +(?<day>\d+) (?<clock>\d\d:\d\d:\d\d) (?<year>\d{4})\z/
 
@@ -160,9 +168,8 @@ module Agent
         end
 
         # @param id [String, nil] a raw machine id
-        # @return [String, nil] its HMAC-SHA256 under {MACHINE_KEY}, 32 hex
-        #   digits: equal for equal ids, and not the id
-        def fingerprint(id) = id && OpenSSL::HMAC.hexdigest("SHA256", MACHINE_KEY, id)[0, 32]
+        # @return [String, nil] see {.fingerprint}
+        def fingerprint(id) = Posix.fingerprint(id)
 
         # @param command [Array<String>]
         # @return [String] what it printed

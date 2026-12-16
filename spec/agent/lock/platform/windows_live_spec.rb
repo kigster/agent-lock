@@ -59,7 +59,7 @@ RSpec.describe Agent::Lock::Platform::Windows, :windows do
     expect([platform.command(pid), platform.started_at(pid), platform.lineage(pid).to_a]).to eq([nil, nil, []])
   end
 
-  it "names the boot session by MachineGuid and a boot time" do
-    expect(platform.boot_session).to match(%r{\A\h{8}-\h{4}-\h{4}-\h{4}-\h{12}/\d+\z})
+  it "names the boot session by the hashed MachineGuid and a boot time" do
+    expect(platform.boot_session).to match(%r{\A\h{32}/\d+\z})
   end
 end
