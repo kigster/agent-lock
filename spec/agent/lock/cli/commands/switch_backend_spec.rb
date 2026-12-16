@@ -127,7 +127,7 @@ RSpec.describe Agent::Lock::CLI::Commands::SwitchBackend do
 
       aggregate_failures do
         expect(command).to have_exit_status(1)
-        expect(command.stderr).to include("REFUSED: 1 lock(s) still live in file")
+        expect(command.stderr).to include("REFUSED: 1 lock still lives in file")
         expect(command.stderr).to include("workflow/**\ttest-agent")
         expect(command.stderr).to include("'alock switch-backend redis --discard-locks'")
         expect(bound_to).to eq("file")
@@ -429,7 +429,7 @@ RSpec.describe Agent::Lock::CLI::Commands::SwitchBackend do
 
         aggregate_failures do
           expect([command.exit_status, bound_to]).to eq([1, "redis"])
-          expect(command.stderr).to include("REFUSED: 1 lock(s) still live in redis")
+          expect(command.stderr).to include("REFUSED: 1 lock still lives in redis")
         end
       end
 

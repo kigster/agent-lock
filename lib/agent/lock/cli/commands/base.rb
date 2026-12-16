@@ -2,6 +2,7 @@
 
 require "dry/cli"
 require_relative "../../manager"
+require_relative "../../grammar"
 
 require "json"
 
@@ -105,7 +106,7 @@ module Agent
             records.each do |record|
               warn_(held_line(record, stale_minutes))
               warn_("      intent: #{printable(record.intent, lines: true)}") unless record.intent.empty?
-              warn_("      frozen: #{record.frozen_paths.size} file(s)") if record.frozen_paths.any?
+              warn_("      frozen: #{Grammar.counted(record.frozen_paths.size, "file")}") if record.frozen_paths.any?
               warn_stale(record, stale_minutes) if record.stale?(stale_minutes)
             end
           end

@@ -5,6 +5,7 @@
 require_relative "lock/version"
 require_relative "lock/error"
 require_relative "lock/text"
+require_relative "lock/grammar"
 
 # The namespace this gem lives in. It defines nothing of its own.
 module Agent

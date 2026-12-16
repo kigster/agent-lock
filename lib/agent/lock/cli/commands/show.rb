@@ -5,6 +5,7 @@ require "shellwords"
 require "socket"
 require_relative "base"
 require_relative "../../store/redis_index"
+require_relative "../../grammar"
 
 module Agent
   module Lock
@@ -129,9 +130,10 @@ module Agent
           def warn_legacy(count)
             return if count.zero?
 
-            keys = count == 1 ? "1 key" : "#{count} keys"
-            warn_("#{keys} under the old `#{Store::RedisIndex::LEGACY_PREFIX}` prefix are not read by this version " \
-                  "and block nobody. Delete them once their holders are done.")
+            one = count == 1
+            warn_("#{Grammar.counted(count, "key")} under the old `#{Store::RedisIndex::LEGACY_PREFIX}` prefix " \
+                  "#{one ? "is" : "are"} not read by this version and #{one ? "blocks" : "block"} nobody. " \
+                  "Delete #{one ? "it once its holder is" : "them once their holders are"} done.")
           end
         end
 

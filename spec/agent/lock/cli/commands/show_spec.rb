@@ -62,14 +62,26 @@ RSpec.describe Agent::Lock::CLI::Commands::Show do
     end
   end
 
-  it "warns about keys an older gem left under agent-lock:" do
-    Redis.new(url: url).set("agent-lock:0f3a:lib-1", "old")
+  describe "keys an older gem left under agent-lock:" do
+    # @param count [Integer]
+    # @return [String] what `show repos` warns once `count` such keys are planted
+    def warning_for(count)
+      count.times { |index| Redis.new(url: url).set("agent-lock:0f3a:lib-#{index}", "old") }
+      agent_lock("show repos -u #{url}").stderr
+    end
 
-    command = agent_lock("show repos -u #{url}")
+    it "says nothing of them when there are none" do
+      expect(warning_for(0)).not_to include("agent-lock:")
+    end
 
-    aggregate_failures do
-      expect(command).to have_exit_status(0)
-      expect(command.stderr).to include("1 key under the old `agent-lock:` prefix")
+    it "speaks of one in the singular" do
+      expect(warning_for(1)).to include("1 key under the old `agent-lock:` prefix is not read by this version " \
+                                        "and blocks nobody. Delete it once its holder is done.")
+    end
+
+    it "speaks of two in the plural" do
+      expect(warning_for(2)).to include("2 keys under the old `agent-lock:` prefix are not read by this version " \
+                                        "and block nobody. Delete them once their holders are done.")
     end
   end
 
