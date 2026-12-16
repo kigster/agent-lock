@@ -5,7 +5,7 @@
 --output-dir doc
 --protected
 --plugin gfm
---plugin relative_markdown_links
+-e ./yard/relative_links.rb
 --no-private
 lib/**/*.rb
 -

@@ -27,7 +27,7 @@ Both spec runs and rubocop must be clean. CI (`.github/workflows/main.yml`) runs
 
 A `justfile` exists for the rest (`just lint`, `just test`, `just ci`, `just format`, `just doc`, `just publish`, `just release`). `rake doc` builds the YARD site into the git-ignored `doc/` from `.yardopts` and opens `doc/index.html`; keep `yard stats --list-undoc` at 100% with no warnings.
 
-The YARD site gets GitHub alerts, README images and relative links such as `[CHANGELOG](CHANGELOG.md)` from the published `yard-gfm` and `yard-relative_markdown_links` gems, loaded by `--plugin` lines in `.yardopts`; there is no in-repo YARD code. CI runs `bundle exec yard doc --fail-on-warning` on every PR.
+The YARD site gets GitHub alerts and README images from the published `yard-gfm` gem (`--plugin gfm` in `.yardopts`). Relative links such as `[CHANGELOG](CHANGELOG.md)` come from the in-repo `yard/relative_links.rb` (`-e ./yard/relative_links.rb`; keep the `./`, YARD's `-e` searches `$LOAD_PATH` first), until yard-gfm takes that over. CI runs `bundle exec yard doc --fail-on-warning` and requires 100% documented on every PR.
 
 ## The dual-backend test suite
 
