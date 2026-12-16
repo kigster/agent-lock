@@ -125,6 +125,31 @@ RSpec.describe Agent::Lock::Store::FileSystemStore, type: :checkout do
     end
   end
 
+  # In text mode Windows wrote CRLF, so a lock held different bytes there,
+  # and a multi-line intent gained a CR on every rewrite. Byte for byte on
+  # every platform, the Windows job included.
+  describe "the bytes a lock is written as" do
+    let(:scope) { Agent::Lock::Scope.parse("workflow/**", tree: tree) }
+    let(:identity) { Agent::Lock::Identity.new(env: { "AGENT_ID" => "luke-backend" }) }
+    let(:record) do
+      Agent::Lock::Record.build(scope: scope, tree: tree, identity: identity, intent: "first line\nsecond line")
+    end
+    let(:path) { store.path_for(record.id) }
+
+    before { store.create(record) }
+
+    it "are the document itself when created" do
+      expect(File.binread(path)).to eq(record.to_markdown.b)
+    end
+
+    it "stay the document itself through rewrites" do
+      2.times { store.update(store.find(scope).with(intent: "#{store.find(scope).intent}\nmore")) }
+
+      expect([File.binread(path).count("\r"), store.find(scope).intent])
+        .to eq([0, "first line\nsecond line\nmore\nmore"])
+    end
+  end
+
   describe "#update" do
     it "does not bring back a lock that is gone" do
       scope = Agent::Lock::Scope.parse("workflow/**", tree: tree)

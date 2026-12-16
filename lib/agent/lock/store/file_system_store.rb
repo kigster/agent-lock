@@ -102,11 +102,16 @@ module Agent
         # Atomic: two agents racing for one scope cannot both win, because only
         # one File::EXCL create succeeds.
         #
+        # Written in binary mode, as {#update} writes, so a lock holds the same
+        # bytes on every platform. In text mode Windows wrote CRLF, which a
+        # binary read hands back, and a multi-line intent gained one more CR
+        # on every rewrite.
+        #
         # @param record [Record]
         # @return [Boolean] false when somebody else got there first
         def create(record)
           FileUtils.mkdir_p(dir)
-          File.open(path_for(record.id), File::WRONLY | File::CREAT | File::EXCL) do |file|
+          File.open(path_for(record.id), File::WRONLY | File::CREAT | File::EXCL | File::BINARY) do |file|
             file.write(record.to_markdown)
           end
           true
@@ -146,7 +151,7 @@ module Agent
           return false unless File.exist?(path) && !lapsed?(path)
 
           temp = "#{path}.#{Process.pid}.#{SecureRandom.hex(6)}.tmp"
-          File.write(temp, record.to_markdown)
+          File.binwrite(temp, record.to_markdown)
           replace(temp, path)
           true
         end
