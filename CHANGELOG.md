@@ -23,7 +23,7 @@ Every lock now expires: four hours after its holder last touched it, on every ma
 
 - `alock renew [SCOPE]` and `Facade#renew`: start the clock of your locks over, one scope or all of them ([#83]). A sub-agent's locks are its own to renew.
 - `--ttl DURATION` on `acquire`, `resume` and `renew`, and `ttl:` on the facade and every lock method: seconds, or a count with `s`, `m`, `h` or `d` (`90m`, `4h`) ([#83]). Settled in this order: the flag, `AGENT_LOCK_TTL_SECONDS`, `agent_lock.ttl` in the checkout's `.openlanes.yml`, then four hours.
-- `alock break --branch NAME` and `break_lock(branch:)`, `alock release --branch NAME` and `release(branch:)`: pick the lock when several branches hold the path ([#85]). The hint lists each with the command that was asked, and a lock taken on a detached HEAD with `--dir` and the checkout that took it.
+- `alock break --branch NAME` and `break_lock(branch:)`, `alock release --branch NAME` and `release(branch:)`: pick the lock when several branches hold the path ([#85]). The hint lists each with the command that was asked, and a lock taken on a detached HEAD with `--dir` and the checkout that took it, or, when that checkout is not on this machine, with the time it lapses.
 - `alock release-all -n` (`--dry-run`) and `release_all(dry_run: true)`: print what would be released, grouped by repository and key format ([#86]).
 - `Agent::Lock::Platform`: every question asked of the operating system (process name, parent, start time, the node identity, which names are shells) behind one interface, chosen once by platform: `Darwin` and `Linux` share `ps`, and any other platform gets `Unknown`, which can tell nothing ([#89]). A new platform is a new implementation.
 

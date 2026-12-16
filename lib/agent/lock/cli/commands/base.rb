@@ -144,7 +144,9 @@ module Agent
           # Several branches hold a lock on the path, and the command will not
           # pick one: each is listed with the command that picks it, the one
           # that was asked. A lock taken on a detached HEAD has no branch to
-          # name, and is picked from the checkout that took it.
+          # name, and is picked from the checkout that took it. When that
+          # checkout is not here (removed, or on another machine) no command
+          # picks it, and it is left to lapse at its limit, which is said.
           #
           # @param records [Array<Record>]
           # @param scope [String] as typed
@@ -155,18 +157,27 @@ module Agent
                   "until you name one")
             records.each do |record|
               warn_("  #{scope_of(record)}  by #{holder_of(record)}  #{branch_and_host(record)}")
-              warn_("    #{program} #{verb} #{shell(record.scope)} #{picker(record)}")
+              warn_("    #{picker(record, verb)}")
             end
           end
 
           # @param record [Record]
-          # @return [String] the flag that picks `record` out of several: its
-          #   branch, or for a detached HEAD the checkout it was taken in, on its host
-          def picker(record)
-            return "--branch #{shell(record.branch)}" if record.branch
+          # @param verb [String]
+          # @return [String] the command that picks `record` out of several: by
+          #   its branch, or for a detached HEAD from the checkout it was taken
+          #   in; or, when that checkout is not here, when the lock lapses
+          def picker(record, verb)
+            command = "#{program} #{verb} #{shell(record.scope)}"
+            return "#{command} --branch #{shell(record.branch)}" if record.branch
+            return "#{command} --dir #{shell(record.tree)}" if File.directory?(record.tree.to_s)
 
-            "--dir #{shell(record.tree)}   # on #{printable(record.host || "its host")}"
+            "no command picks it here: taken on a detached HEAD in #{printable(record.tree)}, " \
+              "which is not on this machine; it lapses at #{lapses_at(record)}"
           end
+
+          # @param record [Record]
+          # @return [String] ISO 8601, UTC, or `its time limit` without a readable timestamp
+          def lapses_at(record) = record.expires_at(Ttl::DEFAULT)&.utc&.iso8601 || "its time limit"
 
           # The two ways out of an interrupted lock, spelled out rather than
           # left to be looked up, since each throws away something different.

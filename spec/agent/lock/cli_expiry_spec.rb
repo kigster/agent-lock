@@ -7,17 +7,18 @@ RSpec.describe Agent::Lock::CLI do
 
   # A lock on `docs/**` taken on another branch of this repository.
   #
-  # @param branch [String]
+  # @param branch [String, nil] nil for a detached HEAD
   # @param agent [String]
+  # @param taken_in [String] the checkout it says it was taken in
   # @return [void]
-  def plant_on(branch, agent: "builder")
+  def plant_on(branch, agent: "builder", taken_in: "/gone/#{branch}")
     cd(".") do
       tree = Agent::Lock::Tree.for
       identity = Agent::Lock::Identity.new(env: { "AGENT_ID" => agent })
       record = Agent::Lock::Record.build(
         scope: Agent::Lock::Scope.parse("docs/**", tree: tree), tree: tree, identity: identity, intent: "planted"
       )
-      Agent::Lock::Store.for(tree).create(record.with(id: "docs-#{branch}", branch: branch, tree: "/gone/#{branch}"))
+      Agent::Lock::Store.for(tree).create(record.with(id: "docs-#{branch}", branch: branch, tree: taken_in))
     end
   end
 
@@ -123,9 +124,18 @@ RSpec.describe Agent::Lock::CLI do
 
     it "points a lock taken on a detached HEAD at the checkout that took it" do
       plant_on("feature-x", agent: "test-agent")
+      plant_on(nil, agent: "test-agent", taken_in: Dir.tmpdir)
+
+      expect(agent_lock("release docs").stderr).to include("agent-lock release 'docs/**' --dir #{Dir.tmpdir}")
+    end
+
+    it "says when a detached-HEAD lock lapses, when its checkout is not here to pick it from" do
+      plant_on("feature-x", agent: "test-agent")
       plant_on(nil, agent: "test-agent")
 
-      expect(agent_lock("release docs").stderr).to match(%r{agent-lock release 'docs/\*\*' --dir /gone/ +# on \S+})
+      hint = %r{no command picks it here: taken on a detached HEAD in /gone/, which is not on this machine; }
+
+      expect(agent_lock("release docs").stderr).to match(/#{hint}it lapses at \d{4}-\S+Z/)
     end
   end
 
