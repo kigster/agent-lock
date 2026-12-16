@@ -537,6 +537,8 @@ A lock ends early when its holder is provably gone, judged by the node it ran on
 | macOS | `IOPlatformUUID` from `ioreg` | `sysctl -n kern.bootsessionuuid` |
 | Anything else | none | none |
 
+The machine id is recorded only as a keyed SHA-256 (HMAC) of it, 32 hex digits: a lock needs to tell machines apart, not to name them, and machine-id(5) asks that the raw id never be published. Without the pid namespace on Linux, neither value is recorded.
+
 Every operating-system question goes through `Agent::Lock::Platform`, one implementation per platform, so another platform is a new class. `host` stays in the record for people to read. Neither value goes into the lock key.
 
 When a holder dies inside its limit, what happens next depends on whether anything was written down:

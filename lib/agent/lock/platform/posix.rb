@@ -1,5 +1,7 @@
 # frozen_string_literal: true
 
+require "openssl"
+
 module Agent
   module Lock
     module Platform
@@ -17,6 +19,12 @@ module Agent
         # under another TZ or LC_TIME read a different start time for the same
         # process, took a live holder for dead, and reaped its lock.
         FIXED_CLOCK = { "LC_ALL" => "C", "TZ" => "UTC" }.freeze
+
+        # The key a machine id is hashed with before it is written anywhere.
+        # A lock only needs to tell one machine from another, and systemd's
+        # machine-id(5) asks that the id itself never be published: a lock in
+        # a shared Redis, or in `--json`, would publish it.
+        MACHINE_KEY = "agent-lock machine"
 
         # `ps -o lstart=` under {FIXED_CLOCK}, e.g. "Sat Nov 28 21:57:53 2026".
         LSTART = /\A[A-Z][a-z]{2} (?<month>[A-Z][a-z]{2}) +(?<day>\d+) (?<clock>\d\d:\d\d:\d\d) (?<year>\d{4})\z/
@@ -119,6 +127,11 @@ module Agent
         rescue SystemCallError, IOError
           @memo[name] = nil
         end
+
+        # @param id [String, nil] a raw machine id
+        # @return [String, nil] its HMAC-SHA256 under {MACHINE_KEY}, 32 hex
+        #   digits: equal for equal ids, and not the id
+        def fingerprint(id) = id && OpenSSL::HMAC.hexdigest("SHA256", MACHINE_KEY, id)[0, 32]
 
         # @param command [Array<String>]
         # @return [String] what it printed

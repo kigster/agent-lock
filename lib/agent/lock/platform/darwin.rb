@@ -11,10 +11,11 @@ module Agent
         # @return [String, nil] `kern.bootsessionuuid`, new on every boot
         def boot_session = remember(:boot_session) { run("sysctl", "-n", "kern.bootsessionuuid") }
 
-        # @return [String, nil] the `IOPlatformUUID` of the hardware
+        # @return [String, nil] the `IOPlatformUUID` of the hardware, hashed
+        #   (see Posix#fingerprint)
         def machine
           remember(:machine) do
-            run("ioreg", "-rd1", "-c", "IOPlatformExpertDevice")[/"IOPlatformUUID"\s*=\s*"([^"]+)"/, 1]
+            fingerprint(run("ioreg", "-rd1", "-c", "IOPlatformExpertDevice")[/"IOPlatformUUID"\s*=\s*"([^"]+)"/, 1])
           end
         end
       end

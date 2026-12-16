@@ -26,11 +26,12 @@ module Agent
         # @return [String, nil] the boot id with the pid namespace; nil when either cannot be read
         def boot_session = remember(:boot_session) { scoped(File.read(BOOT_ID)) }
 
-        # @return [String, nil] the machine id with the pid namespace; nil when either cannot be read
+        # @return [String, nil] the machine id with the pid namespace, hashed
+        #   (see Posix#fingerprint); nil when either cannot be read
         def machine
           remember(:machine) do
             found = MACHINE_IDS.find { |path| File.readable?(path) && !File.read(path).strip.empty? }
-            found && scoped(File.read(found))
+            found && fingerprint(scoped(File.read(found)))
           end
         end
 

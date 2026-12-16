@@ -5,6 +5,10 @@ RSpec.describe Agent::Lock::Platform do
   # implementation, not the module that chooses one.
   after { Agent::Lock::Platform.current = nil } # rubocop:disable RSpec/DescribedClass
 
+  # @param id [String] a raw machine id
+  # @return [String] what a lock records for it
+  def hashed(id) = OpenSSL::HMAC.hexdigest("SHA256", Agent::Lock::Platform::Posix::MACHINE_KEY, id)[0, 32]
+
   describe ".detect" do
     it "chooses by RUBY_PLATFORM, and knows nothing of anything else" do
       found = %w[arm64-darwin25 x86_64-linux x64-mingw-ucrt].map { described_class.detect(it).class }
@@ -74,7 +78,7 @@ RSpec.describe Agent::Lock::Platform do
       2.times { [platform.boot_session, platform.machine] }
 
       aggregate_failures do
-        expect([platform.boot_session, platform.machine]).to eq(%w[BOOT-1 HW-1])
+        expect([platform.boot_session, platform.machine]).to eq(["BOOT-1", hashed("HW-1")])
         expect(platform).to have_received(:run).twice
       end
     end
@@ -101,7 +105,7 @@ RSpec.describe Agent::Lock::Platform do
       allow(File).to receive(:readlink).with(described_class::PID_NAMESPACE).and_return("pid:[4026531836]")
 
       expect([platform.boot_session, platform.machine])
-        .to eq(["boot-1/pid:[4026531836]", "machine-1/pid:[4026531836]"])
+        .to eq(["boot-1/pid:[4026531836]", hashed("machine-1/pid:[4026531836]")])
     end
 
     it "falls back to the dbus machine id" do
@@ -110,7 +114,7 @@ RSpec.describe Agent::Lock::Platform do
       allow(File).to receive(:read).with("/var/lib/dbus/machine-id").and_return("dbus-1\n")
       allow(File).to receive(:readlink).with(described_class::PID_NAMESPACE).and_return("pid:[4026531836]")
 
-      expect(platform.machine).to eq("dbus-1/pid:[4026531836]")
+      expect(platform.machine).to eq(hashed("dbus-1/pid:[4026531836]"))
     end
 
     # Two containers on one kernel share the boot id: unscoped, each would
@@ -130,6 +134,14 @@ RSpec.describe Agent::Lock::Platform do
 
       expect([platform.boot_session, platform.machine]).to eq([nil, nil])
     end
+  end
+
+  # machine-id(5): the id must not be exposed; a lock in a shared Redis would.
+  it "never records a raw machine id" do
+    platform = described_class::Darwin.new
+    allow(platform).to receive(:run).and_return(%(  "IOPlatformUUID" = "HW-1"\n))
+
+    expect([platform.machine.include?("HW-1"), platform.machine.size]).to eq([false, 32])
   end
 
   describe described_class::Unknown do
