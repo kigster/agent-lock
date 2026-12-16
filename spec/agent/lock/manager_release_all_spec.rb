@@ -108,23 +108,42 @@ RSpec.describe Agent::Lock::Manager, type: :checkout do
   end
 
   # On Redis the scan reads every repository, and inside the mutex it could
-  # outlive the mutex's lease. Only the deletes need the mutex.
-  it "scans outside the store's mutex, and deletes inside it" do
-    manager = manager_in(here, "luke", parent: "parent-of-luke")
-    inside = false
-    seen = []
-    allow(manager.store).to receive(:synchronize).and_wrap_original do |synchronize, &critical|
-      synchronize.call { (inside = true) && critical.call }.tap { inside = false }
-    end
-    %i[held_anywhere delete_if_unchanged].each do |verb|
-      allow(manager.store).to(receive(verb).and_wrap_original do |call, *args|
-        seen << [verb, inside]
+  # outlive the mutex's lease. The delete and the thaw run together under the
+  # mutex of the repository each lock belongs to, so that repository cannot
+  # take the scope with `--enforce` between them and lose its fresh freeze.
+  describe "which mutex each step holds" do
+    let(:manager) { manager_in(here, "luke", parent: "parent-of-luke") }
+    let(:seen) { [] }
+
+    before do
+      holding = nil
+      allow(manager.store).to receive(:synchronize).and_wrap_original do |synchronize, *key, &critical|
+        synchronize.call(*key) { (holding = key.first || manager.store.mutex_key) && critical.call }
+                   .tap { holding = nil }
+      end
+      allow(manager.store).to(receive(:held_anywhere).and_wrap_original do |call, *args|
+        seen << [:scan, holding]
         call.call(*args)
       end)
+      allow(Agent::Lock::Manager::Thaw).to(receive(:call).and_wrap_original do |call, record|
+        seen << [:thaw, Agent::Lock::Store::RedisIndex.origin(record).first, holding]
+        call.call(record)
+      end)
+      manager.release_all
     end
-    manager.release_all
 
-    expect(seen.uniq).to eq([[:held_anywhere, false], [:delete_if_unchanged, true]])
+    it "scans holding no mutex" do
+      expect(seen.first).to eq([:scan, nil])
+    end
+
+    it "thaws each lock under its own repository's mutex" do
+      expect(seen.drop(1).uniq.sort).to eq(
+        [[:thaw, "/srv/old", manager.store.mutex_key],
+         [:thaw, "example/gadgets", "[alock-#{Agent::Lock::Store::RedisStore.version_tag}-example/gadgets]-mutex"],
+         [:thaw, "example/widgets", "[alock-v4-example/widgets]-mutex"],
+         [:thaw, "example/widgets", manager.store.mutex_key]].sort
+      )
+    end
   end
 
   it "releases nothing on a dry run, and says what it would" do

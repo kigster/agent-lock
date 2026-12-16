@@ -93,6 +93,11 @@ module Agent
                          "Pass it as owner/name")
         end
 
+        # @param key [String, nil] a lock's key
+        # @return [String, nil] the mutex of the repository that key belongs
+        #   to, beside its locks (RedisStore#mutex_key); nil for a legacy key
+        def self.mutex_of(key) = LOCK_KEY.match(key.to_s)&.then { "[#{it[:label]}]-mutex" }
+
         # @param key [String]
         # @return [Record, nil] the lock at `key`, with the text read from it as
         #   its {Record#source}; nil for anything else or a key gone since the scan

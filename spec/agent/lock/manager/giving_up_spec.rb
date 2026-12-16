@@ -61,6 +61,18 @@ RSpec.describe Agent::Lock::Manager::GivingUp, type: :checkout do
       .to eq([:released, %w[docs/** workflow/**], ["spec/**"]])
   end
 
+  it "deletes and thaws under the mutex, and scans before taking it" do
+    take("workflow/**", "luke")
+    inside = false
+    seen = []
+    [[store, :held_anywhere, :scan], [Agent::Lock::Manager::Thaw, :call, :thaw]].each do |receiver, verb, step|
+      allow(receiver).to(receive(verb).and_wrap_original { |call, *args| (seen << [step, inside]) && call.call(*args) })
+    end
+    giving_up.release_all(under: ->(&critical) { (inside = true) && critical.call.tap { inside = false } })
+
+    expect(seen).to eq([[:scan, false], [:thaw, true]])
+  end
+
   it "drops nothing on a dry run" do
     take("workflow/**", "luke")
 

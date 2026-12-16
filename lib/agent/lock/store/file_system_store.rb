@@ -142,6 +142,12 @@ module Agent
         # @return [void]
         def delete(record) = FileUtils.rm_f(record.path || path_for(record.id))
 
+        # The file store holds one repository's locks, under its own mutex.
+        #
+        # @param _record [Record]
+        # @return [nil] always: the caller's mutex covers every lock here
+        def mutex_for(_record) = nil
+
         # Deletes the lock only while its file still holds the text it was
         # read with. `release-all` reads the store before it takes the mutex,
         # so a lock can be broken and retaken under the same id in between.
