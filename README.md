@@ -547,12 +547,12 @@ A lock ends early when its holder is provably gone, judged by the node it ran on
 | :------- | :-------- | :------------- |
 | Linux | `/etc/machine-id` (else `/var/lib/dbus/machine-id`) with the pid namespace | `/proc/sys/kernel/random/boot_id` with the pid namespace |
 | macOS | `IOPlatformUUID` from `ioreg` | `sysctl -n kern.bootsessionuuid` |
-| Windows | `MachineGuid` from `HKLM\SOFTWARE\Microsoft\Cryptography` | the machine and its boot time |
+| Windows | `MachineGuid` from `HKLM\SOFTWARE\Microsoft\Cryptography` | the machine and its boot time, less the clock steps since (`BootTimeBias`) |
 | Anything else | none | none |
 
 The machine id is recorded only as a keyed SHA-256 (HMAC) of it, 32 hex digits: a lock needs to tell machines apart, not to name them, and machine-id(5) asks that the raw id never be published. Without the pid namespace on Linux, neither value is recorded.
 
-Every operating-system question goes through `Agent::Lock::Platform`, one implementation per platform, so another platform is a new class. On Windows the process questions are Win32 calls through fiddle (a Toolhelp snapshot and `GetProcessTimes`), scopes may be typed with backslashes or a drive letter, and `--enforce` is refused, as everywhere but macOS. `host` stays in the record for people to read. Neither value goes into the lock key.
+Every operating-system question goes through `Agent::Lock::Platform`, one implementation per platform, so another platform is a new class. On Windows the process questions are Win32 calls through fiddle (a Toolhelp snapshot and `GetProcessTimes`), the file store waits out a rename refused while another process reads the lock, scopes may be typed with backslashes or a drive letter, and `--enforce` is refused, as everywhere but macOS. `host` stays in the record for people to read. Neither value goes into the lock key.
 
 When a holder dies inside its limit, what happens next depends on whether anything was written down:
 
