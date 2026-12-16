@@ -200,15 +200,20 @@ RSpec.describe Agent::Lock::Store::FileSystemStore, type: :checkout do
     # contention to wait out. The platform is swapped and the refusals
     # stubbed, since this runs on any operating system.
     context "when the rename over the lock is refused" do
+      # Waits by counting, so running out of tries costs no real second.
+      subject(:store) { described_class.new(tree, sleeper: ->(seconds) { naps << seconds }) }
+
       let(:scope) { Agent::Lock::Scope.parse("workflow/**", tree: tree) }
       let(:identity) { Agent::Lock::Identity.new(env: { "AGENT_ID" => "luke-backend" }) }
       let(:record) { Agent::Lock::Record.build(scope: scope, tree: tree, identity: identity, intent: "installer") }
-      let(:temps) { Dir.glob(File.join(store.dir, "*.tmp")) }
+      let(:naps) { [] }
 
-      # The backoff really sleeps: about a second for the example that runs out of tries.
       before { store.create(record) }
 
       after { Agent::Lock::Platform.current = nil }
+
+      # @return [Array<String>] temp files an update left beside the locks
+      def temps = Dir.glob(File.join(store.dir, "*.tmp"))
 
       # @param platform [Agent::Lock::Platform::Posix, Agent::Lock::Platform::Windows]
       def on(platform) = Agent::Lock::Platform.current = platform
@@ -241,6 +246,8 @@ RSpec.describe Agent::Lock::Store::FileSystemStore, type: :checkout do
         aggregate_failures do
           expect { store.update(record.with(intent: "renewed")) }.to raise_error(Errno::EACCES)
           expect(File).to have_received(:rename).exactly(described_class::RENAME_ATTEMPTS).times
+          expect(naps.size).to eq(described_class::RENAME_ATTEMPTS - 1)
+          expect(naps.sum).to be_between(0.8, 1.7)
           expect([temps, store.find(scope).intent]).to eq([[], "installer"])
         end
       end
@@ -252,7 +259,7 @@ RSpec.describe Agent::Lock::Store::FileSystemStore, type: :checkout do
         aggregate_failures do
           expect { store.update(record.with(intent: "renewed")) }.to raise_error(Errno::EACCES)
           expect(File).to have_received(:rename).once
-          expect(temps).to be_empty
+          expect([naps, temps]).to eq([[], []])
         end
       end
     end

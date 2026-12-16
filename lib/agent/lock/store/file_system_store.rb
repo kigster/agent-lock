@@ -30,8 +30,12 @@ module Agent
         attr_reader :tree
 
         # @param tree [Tree] the checkout whose store directory holds the locks
-        def initialize(tree)
+        # @param sleeper [#call] waits the seconds it is given between tries,
+        #   for the mutex and for a refused rename; a spec passes one that
+        #   only counts
+        def initialize(tree, sleeper: Kernel.method(:sleep))
           @tree = tree
+          @sleeper = sleeper
         end
 
         # @return [String]
@@ -196,6 +200,9 @@ module Agent
 
         private
 
+        # @return [#call] see {#initialize}
+        attr_reader :sleeper
+
         # @param path [String] a lock file
         # @return [Boolean] whether the lock in it has outlived the limit it
         #   states; false for one that states none, or cannot be read
@@ -226,7 +233,7 @@ module Agent
             File.rename(temp, path)
           rescue Errno::EACCES
             if Platform.current.contended_rename? && (attempts -= 1).positive?
-              sleep(delay * rand(1.0..2.0))
+              sleeper.call(delay * rand(1.0..2.0))
               delay = [delay * 2, 0.05].min
               retry
             end
@@ -255,7 +262,7 @@ module Agent
 
             # Jittered, so that processes which all lost the same round do not
             # all come back for the next one at the same instant.
-            sleep(delay * rand(0.5..1.0))
+            sleeper.call(delay * rand(0.5..1.0))
             delay = [delay * 2, 0.1].min
           end
         end
