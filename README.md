@@ -595,7 +595,7 @@ A lock past its limit is deleted, notes and all. On Redis its key carries what i
 
 ### Breaking or releasing a lock on another branch
 
-When this branch has no lock on the path, `break` breaks the lock on it that `list` shows on another branch of the repository (a worktree removed since, say), and prints that lock's branch and host. When several branches hold the path it breaks nothing, lists them, and asks for one: `alock break 'lib/**' --branch feature-x`. `release` does the same, but only for a lock of your own, and its hint says `alock release ... --branch`. A lock taken on a detached HEAD has no branch to name: the hint points at the checkout that took it instead, `--dir <path>`. When that checkout is not on this machine (removed since, or on another host), no command picks the lock out of several: the hint says so, and when it lapses at its time limit.
+When this branch has no lock on the path, `break` breaks the lock on it that `list` shows on another branch of the repository (a worktree removed since, say), and prints that lock's branch and host. When several branches hold the path it breaks nothing, lists them, and asks for one: `alock break 'lib/**' --branch feature-x`. `release` does the same, but only for a lock of your own, and its hint says `alock release ... --branch`. A lock taken on a detached HEAD has no branch to name: the hint points at the checkout that took it instead, `--dir <path>`. When that checkout is not here (removed since, or on another filesystem), no command picks the lock out of several: the hint says so, and when it lapses at its time limit.
 
 `alock list` prints this repository only. The columns are the namespace, the holder, the scope, the status (`active`, `stale`, `interrupted`), and how long the lock has been held. Progress notes stay out of that table unless you pass `--notes`, which prints them on the row underneath. The namespace is the Redis label either way. When the locks are in the file store, the line above the table says so: `show repos` and `show repo` read Redis and will not list them.
 
@@ -741,12 +741,33 @@ alock switch-backend filesystem --discard-locks       # delete the old store's l
 ```
 
 - A lock left in the old store would block nobody and still tell its holder it held something, so `switch-backend` refuses while any is there and lists them. Release them, `break` them, or pass `--discard-locks`. Interrupted locks count, since their notes would be lost with them.
-- The marker sits in the git common dir, so the switch applies to every worktree of the checkout. From the file store, every lock in it counts. From Redis, only the locks taken on this host in one of those worktrees: other clones and other machines keep their own markers.
+- The marker sits in the git common dir, so the switch applies to every worktree of the checkout. From the file store, every lock in it counts. From Redis, only the locks taken in one of those worktrees (see [Which checkout a lock was taken in](#which-checkout-a-lock-was-taken-in)): other clones and other machines keep their own markers.
 - The new store is connected to first. A Redis that does not answer exits 2 with nothing deleted and the marker unchanged.
 - When the old store is a Redis that no longer answers, `--discard-locks` switches anyway and says on STDERR which Redis was not read: its locks are not deleted, and files they froze stay frozen. Clear those by hand with `chflags -R nouchg <dir>`.
 - `switch-backend filesystem` runs with `AGENT_LOCK_REDIS_URL` exported, but the variable still asks for Redis afterwards: every later command exits 2 with the mismatch error until it is unset.
 - A command that was waiting on the old store while the switch ran exits 2 and asks to be run again, so it never claims in a store nobody reads.
 - From Redis, a lock taken in a worktree that has since been removed is not counted and not discarded: its path is no longer one of this checkout's. `alock show repo` lists it, with the `break` command that drops it.
+
+### Which checkout a lock was taken in
+
+Some questions are about one directory, not about the repository: whether a lock on another branch still covers these files (this checkout switched branch after claiming), and where the files a lock froze are, to thaw them. A lock answers them with `tree_id`, the directory as the kernel knows it: the bare boot id of the kernel, then the device and inode of the checkout root.
+
+| The lock was taken                                                                 | Local here?                                                   |
+| ---------------------------------------------------------------------------------- | ------------------------------------------------------------- |
+| In this directory, from another pid namespace or container                         | Yes                                                           |
+| In this directory, mounted at another path                                         | Yes                                                           |
+| At this path, on another device (sibling containers' own `/workspace`)             | No                                                            |
+| At this path, under another kernel (another host, even with one `/etc/machine-id`) | No                                                            |
+| In an earlier boot of this `machine`, at this path, with this inode                | Yes: a holder killed by the reboot still has its files thawed |
+| By 4.x, or anywhere either side cannot read its boot id or the directory           | No                                                            |
+
+| Platform      | Boot id                                         | Device and inode         |
+| :------------ | :---------------------------------------------- | :----------------------- |
+| Linux         | `/proc/sys/kernel/random/boot_id`, no namespace | `File::Stat#dev`, `#ino` |
+| macOS         | `sysctl -n kern.bootsessionuuid`                | `File::Stat#dev`, `#ino` |
+| Anything else | none, so nothing is local                       |                          |
+
+Liveness is a separate question, still answered by `machine` and `boot_session` (see [A crash does not strand the tree](#a-crash-does-not-strand-the-tree)).
 
 ### One repository, many machines
 
@@ -805,7 +826,7 @@ alock acquire "config/credentials/**" "keys must not move during the migration" 
 >
 > Every frozen path is written into the lock, so `release` and `break` thaw them without needing the process that froze them to still exist.
 >
-> The thaw happens in the checkout that froze the files, whichever worktree the command runs in. A lock taken on another machine can only be thawed there, and a resumed lock does not bring its freeze back.
+> The thaw happens in the checkout that froze the files, whichever worktree the command runs in. A lock taken on another filesystem (another machine, or a container with a checkout of its own) can only be thawed there, and a resumed lock does not bring its freeze back.
 >
 > A lock that lapses at its time limit is thawed by the next `alock` command run in that checkout, which reaps it. On Redis its key outlives the lock by a day for that reason: the record is the only list of what to thaw. A lock gone without a thaw (its key deleted by hand, a store switched with `--discard-locks` from a Redis that did not answer, or a reap run on another machine) leaves its files frozen. Clear them by hand: `chflags -R nouchg <dir>`.
 
