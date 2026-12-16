@@ -152,7 +152,7 @@ A Ruby process can also hold more than one locker, for example one per checkout,
 
 #### Mapping `alock` Commands to Ruby API
 
-The same commands that are available when you run `alock -h` become methods on an instance of the class `Agent::Lock::Facade`, and run within your process, so no Ruby process is started per call. Each returns the `Manager::Result` (`status`, `records`, `record`). Where the command would print a refusal, the method raises `Agent::Lock::Refused`: the message says who holds the scope, and `result` is the `Manager::Result` behind it. Releasing, breaking or resuming a free scope is not a refusal: it returns `:not_found`, although the command exits 1.
+The same commands that are available when you run `alock -h` become methods on an instance of the class `Agent::Lock::Facade`, and run within your process, so no Ruby process is started per call. Each returns the `Manager::Result` (`status`, `records`, `record`). Where the command would print a refusal, the method raises `Agent::Lock::Refused`: the message says who holds the scope, and `result` is the `Manager::Result` behind it. Releasing, breaking or resuming a free scope is not a refusal: it returns `:not_found`, although the command exits 1. Renewing one is: `renew` raises.
 
 #### Types of Locks
 
@@ -261,7 +261,7 @@ locks.acquire("lib/billing/a.rb", agent_id: "luke-backend")  # its parent is pla
 
 #### Method reference
 
-Every lock method takes `dir:`, `agent_id:`, `parent_id:`, `stale_minutes:`, `session_name:` and `ttl:`, overriding the facade's defaults for that call; any other keyword raises `ArgumentError`, through `#async` too. `check`, `list`, `mine`, `release`, `release_all`, `resume`, `whoami`, `skills_path`, `skills_install` and `version` take the same arguments as the command. `show_repos` and `show_repo` read Redis only (`redis_url:` names which one) and return the rows the CLI prints. `break` is `break_lock` (it returns the result; the command succeeded), and takes `branch:`, as `release` does. `renew(scope = nil)` starts the clock over on one lock or on all of yours. `release_all` takes `dry_run:`. `acquire` takes `enforce:` and `allow_wide:`. `skills_install` takes `into:`, `agent:` (the `--for` flag) and `overwrite:`. `whoami` returns the `Identity` the lock would be signed with.
+Every lock method takes `dir:`, `agent_id:`, `parent_id:`, `stale_minutes:`, `session_name:` and `ttl:`, overriding the facade's defaults for that call; any other keyword raises `ArgumentError`, through `#async` too. `check`, `list`, `mine`, `release`, `release_all`, `resume`, `whoami`, `skills_path`, `skills_install` and `version` take the same arguments as the command. `show_repos` and `show_repo` read Redis only (`redis_url:` names which one) and return the rows the CLI prints. `break` is `break_lock`, and takes `branch:`, as `release` does: both return the result, `:not_found` included, and raise `Refused` on `:ambiguous`, when several branches hold the path and `branch:` names none. `renew(scope = nil)` starts the clock over on one lock or on all of yours, and raises `Refused` on `:not_found` too, since there was nothing to keep alive. `release_all` takes `dry_run:`. `acquire` takes `enforce:` and `allow_wide:`. `skills_install` takes `into:`, `agent:` (the `--for` flag) and `overwrite:`. `whoami` returns the `Identity` the lock would be signed with.
 
 ## A Ruby dispatcher and its `alock` agents
 
