@@ -114,6 +114,11 @@ module Agent
       # @return [String, nil] the Redis key it was read from; nil outside the Redis store
       attr_reader :key
 
+      # @return [String, nil] the text that key held when this was read, so a
+      #   delete can be made conditional on it (Store::RedisStore#delete_if_unchanged);
+      #   nil for a record built here, and for any changed copy of one read
+      attr_reader :source
+
       class << self
         # @param scope [Scope]
         # @param tree [Tree]
@@ -190,22 +195,29 @@ module Agent
       # @param intent [String] the body: what the holder is doing, plus its notes
       # @param path [String, nil] the file it was read from, for the file store
       # @param key [String, nil] the Redis key it was read from, for the Redis store
+      # @param source [String, nil] the text `key` held when it was read
       # @param fields [Hash{Symbol => Object}] any of {FIELDS}
-      def initialize(intent: "", path: nil, key: nil, **fields)
+      def initialize(intent: "", path: nil, key: nil, source: nil, **fields)
         FIELDS.each { |field| instance_variable_set(:"@#{field}", fields[field]) }
         @frozen_paths = Array(@frozen_paths)
         @ttl = Integer(@ttl, exception: false) unless @ttl.nil?
         @intent = intent.to_s
         @path = path
         @key = key
+        @source = source
       end
 
+      # A copy no longer reads as the text it came from, so it carries no
+      # {#source} unless one is given.
+      #
       # @param intent [String] the body, unchanged unless given
+      # @param key [String, nil] the Redis key, unchanged unless given
+      # @param source [String, nil] the text `key` held when it was read
       # @param changes [Hash] fields to replace
       # @return [Record] a copy, since a record on disk is not edited in place
-      def with(intent: self.intent, key: self.key, **changes)
+      def with(intent: self.intent, key: self.key, source: nil, **changes)
         fields = FIELDS.to_h { |field| [field, public_send(field)] }
-        self.class.new(**fields, **changes, intent: intent, path: path, key: key)
+        self.class.new(**fields, **changes, intent: intent, path: path, key: key, source: source)
       end
 
       # This lock, touched by its holder now: its clock starts over.

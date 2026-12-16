@@ -81,6 +81,32 @@ RSpec.describe Agent::Lock::Manager, type: :checkout do
     expect(redis.keys("*").reject { it.end_with?("-mutex") }.size).to eq(2)
   end
 
+  # Another repository's verbs hold only their own mutex, so one of its locks
+  # can be rewritten after the scan read it and before the delete.
+  context "when a lock changes between the scan and the delete" do
+    let(:manager) { manager_in(here, "luke", parent: "parent-of-luke") }
+    let(:renewed) { older_lock("luke", "lib/**").sub("old work", "renewed since") }
+
+    before do
+      scan = manager.store.method(:held_anywhere)
+      allow(manager.store).to receive(:held_anywhere) do |identity|
+        scan.call(identity).tap { redis.set(v4_key, renewed) }
+      end
+    end
+
+    it "leaves it standing, as it now reads" do
+      manager.release_all
+
+      expect(redis.get(v4_key)).to eq(renewed)
+    end
+
+    it "releases the rest, and counts the one it left alone" do
+      result = manager.release_all
+
+      expect([result.records.size, result.message]).to eq([4, format(described_class::GivingUp::LEFT_ALONE, count: 1)])
+    end
+  end
+
   it "releases nothing on a dry run, and says what it would" do
     preview = manager_in(here, "luke").release_all(dry_run: true)
 

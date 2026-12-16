@@ -126,6 +126,19 @@ module Agent
         # @return [void]
         def delete(record) = FileUtils.rm_f(record.path || path_for(record.id))
 
+        # {#delete}, unconditionally. The file store is one repository's, and
+        # every write to it, `release-all` included, holds its mutex, so a
+        # lock read under that mutex cannot change before the delete. Here for
+        # the interface RedisStore shares.
+        #
+        # @param record [Record]
+        # @return [Boolean] true
+        # rubocop:disable-next Naming/PredicateMethod
+        def delete_if_unchanged(record)
+          delete(record)
+          true
+        end
+
         # The file store lives inside one repository's `.git`, so this is
         # every lock of this repository the identity holds, and nothing
         # beyond it: unlike Redis, no other repository's locks can be reached.

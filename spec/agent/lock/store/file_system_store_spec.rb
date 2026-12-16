@@ -93,6 +93,17 @@ RSpec.describe Agent::Lock::Store::FileSystemStore, type: :checkout do
     end
   end
 
+  describe "#delete_if_unchanged" do
+    it "deletes the lock, since nothing can change it under the mutex" do
+      scope = Agent::Lock::Scope.parse("workflow/**", tree: tree)
+      identity = Agent::Lock::Identity.new(env: { "AGENT_ID" => "luke-backend" })
+      record = Agent::Lock::Record.build(scope: scope, tree: tree, identity: identity, intent: "installer")
+      store.create(record)
+
+      expect([store.delete_if_unchanged(record), store.find(scope)]).to eq([true, nil])
+    end
+  end
+
   describe "#update" do
     # A temp file named by pid alone is one file to every thread of a
     # process: the first rename takes it, and the rest raise Errno::ENOENT.

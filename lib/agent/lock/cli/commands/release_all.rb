@@ -26,16 +26,24 @@ module Agent
           def call(**options)
             dry_run = options[:dry_run]
             result = manager(options).release_all(dry_run:)
-            verb = dry_run ? "WOULD RELEASE" : "RELEASED"
-            groups(result.records).each do |(repo, format), records|
-              say("#{printable(repo)} (#{format})")
-              records.each { |record| say("  #{verb} #{scope_of(record)}  #{where(record)}") }
-            end
-            say("#{dry_run ? "Would release" : "Released"} #{result.records.size} lock(s).")
+            report(result.records, dry_run:)
+            warn_(result.message) if result.message
             finish(result)
           end
 
           private
+
+          # @param records [Array<Record>] what was released, or would have been
+          # @param dry_run [Boolean]
+          # @return [void]
+          def report(records, dry_run:)
+            verb = dry_run ? "WOULD RELEASE" : "RELEASED"
+            groups(records).each do |(repo, format), group|
+              say("#{printable(repo)} (#{format})")
+              group.each { |record| say("  #{verb} #{scope_of(record)}  #{where(record)}") }
+            end
+            say("#{dry_run ? "Would release" : "Released"} #{records.size} lock(s).")
+          end
 
           # @param records [Array<Record>]
           # @return [Hash{Array(String, String) => Array<Record>}] by repository, then key format

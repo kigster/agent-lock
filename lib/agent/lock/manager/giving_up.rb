@@ -12,6 +12,10 @@ module Agent
       # the store's mutex: {Manager} keeps the mutex, and turns what each
       # verb returns into a Result.
       class GivingUp
+        # What `release-all` says about the locks it found changed, or gone,
+        # by the time it came to delete them.
+        LEFT_ALONE = "%<count>d lock(s) changed after they were read, and were left alone"
+
         # @param store [Store::FileSystemStore, Store::RedisStore]
         # @param identity [Identity] who is giving locks up
         # @param lookup [Lookup]
@@ -47,13 +51,23 @@ module Agent
         # file store lives inside this repository's `.git`, so there it is this
         # repository's locks only.
         #
+        # Only this repository's mutex is held, and on Redis the scan reaches
+        # other repositories, whose verbs run under their own. So a lock is
+        # deleted only while it still reads as it did in the scan, and thawed
+        # only once it is gone: one renewed, broken or retaken in between is
+        # left alone, and counted in the message.
+        #
         # @param dry_run [Boolean] report what would be released, and release nothing
-        # @return [Array(Symbol, Array<Record>)] :released, with every record
-        #   it released, or would have
+        # @return [Array(Symbol, Array<Record>, (String, nil))] :released, with
+        #   every record it released, or would have, and a message when some
+        #   changed under it
         def release_all(dry_run: false)
           held = @store.held_anywhere(@identity)
-          held.each { |record| @drop.call(record) } unless dry_run
-          [:released, held]
+          return [:released, held, nil] if dry_run
+
+          released, changed = held.partition { |record| @store.delete_if_unchanged(record) }
+          released.each { |record| Thaw.call(record) }
+          [:released, released, (format(LEFT_ALONE, count: changed.size) if changed.any?)]
         end
 
         # Looked up on this branch first. When this branch has no lock on the

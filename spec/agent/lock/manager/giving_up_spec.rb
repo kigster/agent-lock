@@ -1,8 +1,9 @@
 # frozen_string_literal: true
 
 # GivingUp on its own: a store, an identity, a lookup and a `drop`, and no
-# Manager around it. What it drops goes through `drop`, never the store
-# directly, so the thawing a Manager does on the way out is not skipped.
+# Manager around it. `release` and `break` drop through `drop`, so the
+# thawing a Manager does on the way out is not skipped; `release-all`
+# deletes only what is unchanged, and thaws what it deleted.
 RSpec.describe Agent::Lock::Manager::GivingUp, type: :checkout do
   subject(:giving_up) { described_class.new(store, identity: identity("luke"), lookup:, drop:) }
 
@@ -53,13 +54,16 @@ RSpec.describe Agent::Lock::Manager::GivingUp, type: :checkout do
     take("docs/**", "luke")
     take("spec/**", "rey")
 
-    expect([giving_up.release_all.first, dropped.sort]).to eq([:released, %w[docs/** workflow/**]])
+    status, released, = giving_up.release_all
+
+    expect([status, released.map(&:scope).sort, store.all.map(&:scope)])
+      .to eq([:released, %w[docs/** workflow/**], ["spec/**"]])
   end
 
   it "drops nothing on a dry run" do
     take("workflow/**", "luke")
 
-    expect([giving_up.release_all(dry_run: true).last.size, dropped]).to eq([1, []])
+    expect([giving_up.release_all(dry_run: true)[1].size, store.all.size]).to eq([1, 1])
   end
 
   it "breaks anybody's lock" do

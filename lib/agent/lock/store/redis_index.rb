@@ -94,12 +94,14 @@ module Agent
         end
 
         # @param key [String]
-        # @return [Record, nil] the lock at `key`, nil for anything else or a key gone since the scan
+        # @return [Record, nil] the lock at `key`, with the text read from it as
+        #   its {Record#source}; nil for anything else or a key gone since the scan
         def record_at(key)
           found = LOCK_KEY.match(key) || LEGACY_KEY.match(key)
           return nil unless found
 
-          Record.parse(client.get(key), key: key)&.with(id: found[:id])
+          text = client.get(key)
+          Record.parse(text, key: key)&.with(id: found[:id], source: text)
         end
 
         # @param bytes [Integer, nil]

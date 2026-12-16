@@ -48,6 +48,7 @@ module Agent
 
         # Compare-and-delete: release the mutex only while it still holds our
         # token, so a process whose lease ran out cannot free somebody else's.
+        # {#delete_if_unchanged} runs the same script against a lock's text.
         RELEASE = <<~LUA
           if redis.call("GET", KEYS[1]) == ARGV[1] then
             return redis.call("DEL", KEYS[1])
@@ -176,6 +177,22 @@ module Agent
         # @param record [Record]
         # @return [void]
         def delete(record) = client.del(record.key || key_for(record.id, record.lock_key))
+
+        # Deletes the lock only while its key still holds the text it was read
+        # with. `release-all` reads every repository in this Redis while
+        # holding only its own repository's mutex, so another repository's
+        # lock may be renewed, broken or retaken between the scan and the
+        # delete. A plain DEL would take whatever stood there by then.
+        #
+        # @param record [Record] read with its key and {Record#source}; one
+        #   without a source is deleted as it stands
+        # @return [Boolean] false when the key changed or went away since the read
+        # rubocop:disable-next Naming/PredicateMethod
+        def delete_if_unchanged(record)
+          return delete(record).positive? if record.source.nil?
+
+          client.eval(RELEASE, keys: [record.key || key_for(record.id, record.lock_key)], argv: [record.source]) == 1
+        end
 
         # Every lock in this Redis the identity holds, in every repository
         # and under every key format this gem has written: see
