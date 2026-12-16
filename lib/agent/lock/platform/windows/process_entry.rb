@@ -1,5 +1,7 @@
 # frozen_string_literal: true
 
+require_relative "wide_string"
+
 module Agent
   module Lock
     module Platform
@@ -49,7 +51,7 @@ module Agent
             def decode(bytes, pointer)
               at = layout(pointer)
               new(pid: dword(bytes, at[:pid]), parent: dword(bytes, at[:parent]),
-                  name: wide(bytes.byteslice(at[:name], NAME_BYTES)), threads: dword(bytes, at[:threads]))
+                  name: WideString.decode(bytes.byteslice(at[:name], NAME_BYTES)), threads: dword(bytes, at[:threads]))
             end
 
             # @param filetime [Integer] 100 ns ticks since 1601-01-01 UTC
@@ -57,18 +59,6 @@ module Agent
             def time(filetime) = Time.at((filetime - EPOCH) / 10_000_000).utc
 
             private
-
-            # Through Ruby's own transcoder, so that a name outside the BMP
-            # (a surrogate pair) decodes as one character, and a lone
-            # surrogate becomes U+FFFD rather than an invalid string that
-            # raises in `downcase`.
-            #
-            # @param bytes [String] `szExeFile`, NUL-terminated UTF-16LE
-            # @return [String] UTF-8
-            def wide(bytes)
-              text = bytes.dup.force_encoding(Encoding::UTF_16LE)
-              text.encode(Encoding::UTF_8, invalid: :replace, undef: :replace).split("\0", 2).first.to_s
-            end
 
             # @return [Integer]
             def dword(bytes, offset) = bytes.byteslice(offset, 4).unpack1("L<")
