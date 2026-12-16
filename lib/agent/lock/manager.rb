@@ -52,8 +52,6 @@ module Agent
       #   @return [Identity] who every lock it takes is signed by
       attr_reader :tree, :store, :identity
 
-      include GivingUp
-
       # @param tree [Tree] the checkout to work on
       # @param identity [Identity] who the locks are signed by
       # @param stale_minutes [Integer, nil] nil reads AGENT_LOCK_STALE_MINUTES
@@ -231,7 +229,38 @@ module Agent
       #   :occupied with the locks standing in the way
       def switch_backend(target, discard: false) = result(*switcher.call(target, discard:))
 
+      # Give back a lock this session or one of its sub-agents holds: see
+      # {GivingUp#release}.
+      #
+      # @param path [String]
+      # @return [Result] :released, :not_found, :refused, or :ambiguous with
+      #   your locks on the path on several other branches
+      def release(path)
+        scope = Scope.parse(path, tree: tree)
+        exclusively { result(*giving_up.release(scope)) }
+      end
+
+      # Every lock this session and its sub-agents hold: see {GivingUp#release_all}.
+      #
+      # @param dry_run [Boolean] report what would be released, and release nothing
+      # @return [Result] :released, with every record it released, or would have
+      def release_all(dry_run: false) = exclusively { result(*giving_up.release_all(dry_run:)) }
+
+      # Take a lock from whoever holds it: see {GivingUp#break_lock}.
+      #
+      # @param path [String]
+      # @param branch [String, nil] break the lock taken on this branch
+      # @return [Result] :broken, :not_found, or :ambiguous with the locks
+      #   on the path on several branches
+      def break_lock(path, branch: nil)
+        scope = Scope.parse(path, tree: tree)
+        exclusively { result(*giving_up.break_lock(scope, branch:)) }
+      end
+
       private
+
+      # @return [GivingUp] over this store, dropping as this manager does
+      def giving_up = GivingUp.new(store, identity:, lookup:, drop: method(:drop))
 
       # Reads the store with the reaping that precedes it under one hold of
       # the mutex, so no other writer lands between the two. Not for use

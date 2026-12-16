@@ -4,28 +4,41 @@ module Agent
   module Lock
     class Manager
       # The verbs that give a lock up, and how they pick the one to give up:
-      # `release`, `release-all` and `break`. Part of {Manager}, which they
-      # are mixed into; kept apart because each reaches further than this
-      # branch, and the rules for that belong together.
-      module GivingUp
+      # `release`, `release-all` and `break`. Kept apart from {Manager}
+      # because each reaches further than this branch, and the rules for
+      # that belong together.
+      #
+      # Built with what it needs, the way {Renewal} is, and called inside
+      # the store's mutex: {Manager} keeps the mutex, and turns what each
+      # verb returns into a Result.
+      class GivingUp
+        # @param store [Store::FileSystemStore, Store::RedisStore]
+        # @param identity [Identity] who is giving locks up
+        # @param lookup [Lookup]
+        # @param drop [#call] deletes one record, thawing what it froze
+        def initialize(store, identity:, lookup:, drop:)
+          @store = store
+          @identity = identity
+          @lookup = lookup
+          @drop = drop
+        end
+
         # A lock of your own taken on another branch of this repository (in
         # a worktree removed since, say) is released too, when it is the only
         # one of yours on the path: it is yours, so nothing is taken from
         # anybody.
         #
-        # @param path [String]
-        # @return [Result] :released, :not_found, :refused, or :ambiguous with
-        #   your locks on the path on several other branches
-        def release(path)
-          scope = Scope.parse(path, tree: tree)
-          exclusively do
-            record = lookup.locate(scope, prefer: ->(found) { found.held_by?(identity) })
-            next release_elsewhere(scope) if record.nil?
-            next result(:refused, [record]) unless record.held_by?(identity)
+        # @param scope [Scope]
+        # @return [Array(Symbol, Array<Record>)] :released, :not_found,
+        #   :refused, or :ambiguous with your locks on the path on several
+        #   other branches
+        def release(scope)
+          record = @lookup.locate(scope, prefer: ->(found) { found.held_by?(@identity) })
+          return release_elsewhere(scope) if record.nil?
+          return [:refused, [record]] unless record.held_by?(@identity)
 
-            drop(record)
-            result(:released, [record])
-          end
+          @drop.call(record)
+          [:released, [record]]
         end
 
         # Every lock this session and its sub-agents hold, never its parent's.
@@ -35,27 +48,23 @@ module Agent
         # repository's locks only.
         #
         # @param dry_run [Boolean] report what would be released, and release nothing
-        # @return [Result] :released, with every record it released, or would have
+        # @return [Array(Symbol, Array<Record>)] :released, with every record
+        #   it released, or would have
         def release_all(dry_run: false)
-          exclusively do
-            held = store.held_anywhere(identity)
-            held.each { |record| drop(record) } unless dry_run
-            result(:released, held)
-          end
+          held = @store.held_anywhere(@identity)
+          held.each { |record| @drop.call(record) } unless dry_run
+          [:released, held]
         end
 
         # Looked up on this branch first. When this branch has no lock on the
         # path, any lock on it that `list` shows, on another branch of the
         # repository, is broken instead, as long as there is only one.
         #
-        # @param path [String]
+        # @param scope [Scope]
         # @param branch [String, nil] break the lock taken on this branch
-        # @return [Result] :broken, :not_found, or :ambiguous with the locks
-        #   on the path on several branches
-        def break_lock(path, branch: nil)
-          scope = Scope.parse(path, tree: tree)
-          exclusively { drop_one(lookup.target(scope, branch:), :broken) }
-        end
+        # @return [Array(Symbol, Array<Record>)] :broken, :not_found, or
+        #   :ambiguous with the locks on the path on several branches
+        def break_lock(scope, branch: nil) = drop_one(@lookup.target(scope, branch:), :broken)
 
         private
 
@@ -63,22 +72,23 @@ module Agent
         # lock on it on another branch, when there is exactly one.
         #
         # @param scope [Scope]
-        # @return [Result]
+        # @return [Array(Symbol, Array<Record>)]
         def release_elsewhere(scope)
-          drop_one(lookup.anywhere(scope).select { |record| record.held_by?(identity) }, :released)
+          drop_one(@lookup.anywhere(scope).select { |record| record.held_by?(@identity) }, :released)
         end
 
         # Drops the one lock found, and refuses to choose among several.
         #
         # @param found [Array<Record>]
         # @param done [Symbol] the status when one was dropped
-        # @return [Result] `done`, :not_found, or :ambiguous with every lock found
+        # @return [Array(Symbol, Array<Record>)] `done`, :not_found, or
+        #   :ambiguous with every lock found
         def drop_one(found, done)
-          return result(:not_found, []) if found.empty?
-          return result(:ambiguous, found) if found.size > 1
+          return [:not_found, []] if found.empty?
+          return [:ambiguous, found] if found.size > 1
 
-          drop(found.first)
-          result(done, found)
+          @drop.call(found.first)
+          [done, found]
         end
       end
     end
