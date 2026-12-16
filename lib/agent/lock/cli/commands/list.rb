@@ -61,14 +61,15 @@ module Agent
           # @param notes [Boolean]
           # @return [void]
           def report_listing(records, manager, notes:)
-            say(file_notice) if records.any? && manager.store.is_a?(Store::FileSystemStore)
+            warn_(file_notice) if records.any? && manager.store.is_a?(Store::FileSystemStore)
             say(Listing.new(records, tree: manager.tree, stale_minutes: manager.stale_minutes, notes: notes).to_s)
             records.select(&:orphaned?).each { |record| advise_interrupted(record) }
           end
 
           # The namespace column is the Redis label, including for a lock that
           # was written to disk. Without this line, `show repos` looks empty
-          # for a lock `ls` just printed.
+          # for a lock `ls` just printed. On STDERR, beside the `store:` line
+          # and as `show`'s file-store hint is, so STDOUT is the listing alone.
           #
           # @return [String]
           def file_notice = "file store: #{program} show reads Redis, not these locks"

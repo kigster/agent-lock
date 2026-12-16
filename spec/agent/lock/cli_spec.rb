@@ -321,11 +321,19 @@ RSpec.describe Agent::Lock::CLI do
       end
     end
 
-    it "says a file-store listing is not what show reads" do
+    # A notice, not the listing: on STDERR, as `show`'s file-store hint and
+    # `list`'s own `store:` line are, so STDOUT pipes the table alone.
+    it "says on STDERR that a file-store listing is not what show reads" do
       set_environment_variable("AGENT_LOCK_BACKEND", "file")
       agent_lock("acquire workflow 'one'")
 
-      expect(agent_lock("list").stdout).to include("file store")
+      command = agent_lock("list")
+
+      aggregate_failures do
+        expect(command.stderr).to include("file store: agent-lock show reads Redis, not these locks")
+        expect(command.stdout).not_to include("file store")
+        expect(command.stdout).to include("workflow/**")
+      end
     end
 
     it "prints progress notes on their own row only when asked" do
