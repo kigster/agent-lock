@@ -43,11 +43,13 @@ module Agent
         # @raise [Freeze::TooBroad] when the scope is too wide and `wide` is
         #   false. Nothing was flagged, and the claim is dropped with the
         #   freeze, not left standing unenforced
+        # @raise [Freeze::Unthawable] when the checkout's boot id or inode cannot
+        #   be read, so the files could never be thawed; the claim is dropped
         def apply(record, scope, wide:)
           wanted = Freeze.matches(scope, @tree)
           frozen = Freeze.apply(wanted, tree: @tree, wide: wide)
           [@store.synchronize { settle(record, scope, frozen) }, shortfall(wanted, frozen)]
-        rescue Freeze::TooBroad
+        rescue Freeze::TooBroad, Freeze::Unthawable
           @store.synchronize { standing(record, @store.find(scope))&.then { |current| @store.delete(current) } }
           raise
         end
