@@ -60,6 +60,20 @@ RSpec.describe Agent::Lock::Freeze, type: :checkout do
       expect(luke.list.records).to be_empty
     end
 
+    # A thaw acts only where the lock's directory is known for certain, so
+    # files frozen without that would never be thawed.
+    it "refuses where the checkout's identity cannot be read" do
+      Agent::Lock::Platform.current = Agent::Lock::Platform::Unknown.new
+
+      aggregate_failures do
+        expect { luke.acquire("workflow/**", enforce: true) }
+          .to raise_error(described_class::TooBroad, /cannot read them/)
+        expect(luke.list.records).to be_empty
+      end
+    ensure
+      Agent::Lock::Platform.current = nil
+    end
+
     it "refuses a freeze wide enough to be a mistake" do
       stub_const("#{described_class}::LIMIT", 1)
       allow(described_class).to receive(:run).and_return(true)

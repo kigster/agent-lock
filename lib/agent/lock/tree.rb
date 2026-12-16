@@ -88,7 +88,7 @@ module Agent
       # several repositories' locks side by side, and `break` in one of them
       # destroyed another's live lock on the same relative path.
       #
-      # A lock taken in this very checkout, on this machine, is always this
+      # A lock taken in this very checkout (see Locality) is always this
       # repository's, whatever it says its repository is: the name can change
       # under it, as when `origin` is added after the lock was taken, and the
       # caller's own lock was then skipped by `renew` and `release-all`. Any

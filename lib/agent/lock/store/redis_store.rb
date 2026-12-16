@@ -85,7 +85,7 @@ module Agent
         # @return [String] what the tree's backend marker says for this store
         def backend = "redis"
 
-        # Only the locks taken on this host in a worktree of this checkout.
+        # Only the locks taken in a worktree of this checkout (see Locality).
         # The label spans every clone of the repository on every machine, and
         # each of those has a backend marker of its own, which a switch here
         # does not touch.

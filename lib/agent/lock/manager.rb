@@ -409,10 +409,10 @@ module Agent
 
       # The holder is gone, so what it froze is thawed, in the checkout that
       # froze it: see {Thaw}. The frozen paths of a lock taken on another
-      # machine name files that are not here. Clearing them would unfreeze
+      # filesystem name files that are not here. Clearing them would unfreeze
       # this checkout's files of the same name, which may be frozen under a
       # lock of its own, so they are left alone, and the orphan keeps the
-      # list, so the machine that froze them can still see what to thaw.
+      # list, so the checkout that froze them can still see what to thaw.
       #
       # @param record [Record]
       # @param limit [Integer] the limit of a lock that states none, see {Ttl.unstated}

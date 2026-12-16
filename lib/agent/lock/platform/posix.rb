@@ -112,6 +112,11 @@ module Agent
         #   an EACCES from one is a real refusal, not somebody reading it
         def contended_rename? = false
 
+        # @return [String, nil] the running kernel, new on every boot and
+        #   shared by every namespace and container on it; nil when it
+        #   cannot be read
+        def boot_id = nil
+
         private
 
         # Nothing printed means the process is gone only when this `ps`

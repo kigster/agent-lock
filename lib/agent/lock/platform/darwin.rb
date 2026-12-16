@@ -11,6 +11,10 @@ module Agent
         # @return [String, nil] `kern.bootsessionuuid`, new on every boot
         def boot_session = remember(:boot_session) { run("sysctl", "-n", "kern.bootsessionuuid") }
 
+        # @return [String, nil] the boot session: macOS has no namespaces to
+        #   tell apart within one boot
+        def boot_id = boot_session
+
         # @return [String, nil] the `IOPlatformUUID` of the hardware, hashed
         #   (see Posix#fingerprint)
         def machine

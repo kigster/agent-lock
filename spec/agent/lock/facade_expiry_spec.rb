@@ -45,7 +45,7 @@ RSpec.describe Agent::Lock::Facade, type: :checkout do
       record = Agent::Lock::Record.build(scope: Agent::Lock::Scope.parse("docs/**", tree: tree), tree: tree,
                                          identity: Agent::Lock::Identity.new(env: { "AGENT_ID" => holder }),
                                          intent: "x")
-      store.create(record.with(id: "docs-#{branch}", branch: branch, tree: "/gone/#{branch}"))
+      store.create(record.with(id: "docs-#{branch}", branch: branch, tree: "/gone/#{branch}", tree_id: nil))
     end
   end
 

@@ -171,6 +171,14 @@ RSpec.describe Agent::Lock::Platform::Windows do
       expect(platform.boot_session).to be_nil
     end
 
+    # No pid namespaces: the boot session is the kernel, which is what
+    # Locality compares a lock's directory under.
+    it "names the kernel by its boot session, and cannot tell when that cannot be read" do
+      unreadable = described_class.new(api: api).tap { allow(api).to receive(:boot_time).and_return(nil) }
+
+      expect([platform.boot_id, unreadable.boot_id]).to eq([platform.boot_session, nil])
+    end
+
     it "has no boot session when the layer cannot answer at all" do
       allow(api).to receive(:boot_time).and_raise(Agent::Lock::Platform::Unanswerable, "no fiddle")
 

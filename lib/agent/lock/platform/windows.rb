@@ -84,6 +84,11 @@ module Agent
           end
         end
 
+        # @return [String, nil] the boot session: Windows has no pid
+        #   namespaces, so the machine and its boot time name the kernel
+        #   every process on it shares (see Locality)
+        def boot_id = boot_session
+
         # @return [String, nil] `MachineGuid`, hashed (see Posix.fingerprint):
         #   the same across reboots, and never the GUID itself
         def machine = remember(:machine) { Posix.fingerprint(@api.machine_guid) }

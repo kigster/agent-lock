@@ -145,7 +145,7 @@ module Agent
           # pick one: each is listed with the command that picks it, the one
           # that was asked. A lock taken on a detached HEAD has no branch to
           # name, and is picked from the checkout that took it. When that
-          # checkout is not here (removed, or on another machine) no command
+          # checkout is not here (removed, or on another filesystem) no command
           # picks it, and it is left to lapse at its limit, which is said.
           #
           # @param records [Array<Record>]
@@ -172,14 +172,14 @@ module Agent
             return "#{command} --dir #{shell(record.tree)}" if here?(record)
 
             "no command picks it here: taken on a detached HEAD in #{printable(record.tree)}, " \
-              "which is not on this machine; it lapses at #{lapses_at(record)}"
+              "which is not here; it lapses at #{lapses_at(record)}"
           end
 
-          # A checkout at the same path on another machine is not the one that
-          # took the lock, and `--dir` there would not find it.
+          # A checkout at the same path on another filesystem is not the one
+          # that took the lock, and `--dir` there would not find it.
           #
           # @param record [Record]
-          # @return [Boolean] the checkout that took it is on this machine, and still there
+          # @return [Boolean] the directory that took it is reachable here, at the path it names
           def here?(record) = record.taken_in?([record.tree]) && File.directory?(record.tree.to_s)
 
           # @param record [Record]

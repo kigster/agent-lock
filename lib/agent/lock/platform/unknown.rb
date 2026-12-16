@@ -41,6 +41,9 @@ module Agent
 
         # @return [Boolean] false: an EACCES from a rename is taken at its word
         def contended_rename? = false
+
+        # @return [nil] cannot tell
+        def boot_id = nil
       end
     end
   end
