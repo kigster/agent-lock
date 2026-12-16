@@ -36,6 +36,27 @@ module Agent
         # @raise [Unanswerable] when the process table cannot be read
         def parent_of(pid) = parent(entry(pid))
 
+        # The process and its ancestors, nearest first, all read from one
+        # snapshot, taken when the walk starts. Asked one question at a time,
+        # a walk of ten hops took twenty snapshots, and a process's name and
+        # its parent could come from two different ones.
+        #
+        # @param pid [Integer]
+        # @yieldparam ancestor [Ancestor]
+        # @return [Enumerator, nil] an Enumerator without a block
+        # @raise [Unanswerable] when the process table cannot be read
+        def lineage(pid)
+          return enum_for(__method__, pid) unless block_given?
+
+          table = processes.to_h { [it.pid, it] }
+          seen = {}
+          while (process = table[pid]) && !seen[pid]
+            seen[pid] = true
+            pid = parent(process)
+            yield Ancestor.new(pid: process.pid, parent: pid, name: process.name)
+          end
+        end
+
         # @param pid [Integer]
         # @return [String, nil] ISO 8601, UTC, to the second; nil for a process that is gone
         # @raise [Unanswerable] when the process is listed but its times cannot be read

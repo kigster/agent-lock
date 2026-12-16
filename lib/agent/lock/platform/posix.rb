@@ -2,6 +2,8 @@
 
 require "openssl"
 
+require_relative "ancestor"
+
 module Agent
   module Lock
     module Platform
@@ -43,6 +45,27 @@ module Agent
         def parent_of(pid)
           value = ps(pid, "ppid")
           value && Integer(value, exception: false)
+        end
+
+        # The process and its ancestors, nearest first, asked of `ps` one
+        # step at a time, as the caller walks: a walk that stops at the first
+        # hop asks nothing about the rest.
+        #
+        # @param pid [Integer]
+        # @yieldparam ancestor [Ancestor]
+        # @return [Enumerator, nil] an Enumerator without a block
+        # @raise [Unanswerable] when `ps` cannot run
+        def lineage(pid)
+          return enum_for(__method__, pid) unless block_given?
+
+          seen = {}
+          while pid&.positive? && !seen[pid]
+            seen[pid] = true
+            name = command(pid) or break
+            parent = parent_of(pid)
+            yield Ancestor.new(pid:, parent:, name:)
+            pid = parent
+          end
         end
 
         # When the process started, which is what tells a live process from a

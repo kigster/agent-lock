@@ -31,6 +31,18 @@ module Agent
       # @return [Integer, nil]
       def parent_of(pid) = ask { Platform.current.parent_of(pid) }
 
+      # @param pid [Integer]
+      # @return [Enumerator<Platform::Ancestor>] the process and its
+      #   ancestors, nearest first; it ends early, rather than raising, where
+      #   the platform cannot tell. See Platform::Windows#lineage
+      def lineage(pid)
+        Enumerator.new do |out|
+          Platform.current.lineage(pid) { out << it }
+        rescue Platform::Unanswerable
+          nil
+        end
+      end
+
       # @param pid [Integer, nil]
       # @return [String, nil] ISO 8601, UTC; see Platform::Posix#started_at
       def started_at(pid) = pid.nil? ? nil : ask { Platform.current.started_at(pid) }

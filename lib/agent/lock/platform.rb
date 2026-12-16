@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require_relative "error"
+require_relative "platform/ancestor"
 require_relative "platform/posix"
 require_relative "platform/darwin"
 require_relative "platform/linux"
@@ -13,7 +14,8 @@ module Agent
     # interface, chosen once per process by `RUBY_PLATFORM`:
     #
     # - about a process: its name ({Posix#command}), its parent
-    #   ({Posix#parent_of}) and its start time ({Posix#started_at});
+    #   ({Posix#parent_of}), its start time ({Posix#started_at}), and the
+    #   walk up through its ancestors ({Posix#lineage});
     # - about this node: the process table that can be asked
     #   ({Posix#boot_session}) and the machine ({Posix#machine});
     # - which process names are shells ({Posix#shell?}).

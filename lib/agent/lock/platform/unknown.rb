@@ -21,6 +21,10 @@ module Agent
         # @raise [Unanswerable] always
         def started_at(pid) = command(pid)
 
+        # @param pid [Integer]
+        # @raise [Unanswerable] always
+        def lineage(pid) = command(pid)
+
         # @param name [String]
         # @return [Boolean] {Posix::SHELLS}, the best guess there is
         def shell?(name) = Posix::SHELLS.include?(name.to_s.delete_prefix("-"))

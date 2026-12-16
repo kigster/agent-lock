@@ -108,6 +108,31 @@ RSpec.describe Agent::Lock::Platform::Windows do
     end
   end
 
+  describe "#lineage" do
+    let(:born) { { 4 => started - 100, 900 => started, 910 => started + 100 } }
+
+    before { allow(api).to receive(:created) { |pid| born[pid] } }
+
+    it "walks up from a process, every hop from one snapshot" do
+      aggregate_failures do
+        expect(platform.lineage(910).map(&:to_h)).to eq([{ pid: 910, parent: 900, name: "pwsh.exe" },
+                                                         { pid: 900, parent: 4, name: "claude.exe" },
+                                                         { pid: 4, parent: nil, name: "System" }])
+        expect(api).to have_received(:processes).once
+      end
+    end
+
+    it "stops at a parent that is not the one that started the process" do
+      born[900] = started + 200
+
+      expect(platform.lineage(910).map(&:pid)).to eq([910])
+    end
+
+    it "is empty for a process that is gone" do
+      expect(platform.lineage(4242).to_a).to be_empty
+    end
+  end
+
   describe "#shell?" do
     it "knows the Windows shells, in any case" do
       expect(%w[cmd.exe PowerShell.exe pwsh.exe].map { platform.shell?(it) }).to all(be(true))

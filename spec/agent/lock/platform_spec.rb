@@ -30,6 +30,12 @@ RSpec.describe Agent::Lock::Platform do
       end
     end
 
+    it "walks up from this process to its parent, asking only as far as it is walked", :posix do
+      first = platform.lineage(Process.pid).first
+
+      expect([first.pid, first.parent, first.name]).to eq([Process.pid, Process.ppid, platform.command(Process.pid)])
+    end
+
     it "says nothing about a process that is gone" do
       pid = Process.spawn("true")
       Process.wait(pid)
@@ -151,7 +157,7 @@ RSpec.describe Agent::Lock::Platform do
 
     it "cannot tell anything about a process or this node" do
       aggregate_failures do
-        %i[command parent_of started_at].each do |question|
+        %i[command parent_of started_at lineage].each do |question|
           expect { platform.public_send(question, Process.pid) }.to raise_error(Agent::Lock::Platform::Unanswerable)
         end
         expect([platform.machine, platform.boot_session, platform.shell?("bash")]).to eq([nil, nil, true])
@@ -164,6 +170,7 @@ RSpec.describe Agent::Lock::Platform do
       aggregate_failures do
         expect(Agent::Lock::ProcessInfo.command(Process.pid)).to be_nil
         expect(Agent::Lock::ProcessInfo.alive?(Process.pid, started_at: "x")).to be_nil
+        expect(Agent::Lock::ProcessInfo.lineage(Process.pid).to_a).to be_empty
       end
     end
   end

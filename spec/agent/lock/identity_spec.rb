@@ -147,4 +147,47 @@ RSpec.describe Agent::Lock::Identity do
       its(:parent_source) { is_expected.to be_nil }
     end
   end
+
+  # The walk up from the parent to the session's own process, past the
+  # shells, against a fake Win32 layer so it runs on any platform. The walk
+  # is memoized for the life of the process, so it is put back afterwards.
+  describe "the session's own process" do
+    let(:entry) { Agent::Lock::Platform::Windows::ProcessEntry }
+    let(:shell) { Process.ppid }
+    let(:table) do
+      [entry.new(pid: shell, parent: 900, name: "pwsh.exe"),
+       entry.new(pid: 900, parent: 4, name: "claude.exe"),
+       entry.new(pid: 4, parent: 0, name: "System")]
+    end
+    let(:born) { { 4 => 1, 900 => 2, shell => 3 } }
+    let(:api) do
+      instance_double(Agent::Lock::Platform::Windows::Api, processes: table, boot_time: nil, machine_guid: nil)
+    end
+
+    before do
+      allow(api).to receive(:created) { |pid| born[pid] }
+      described_class.instance_variable_set(:@session_pid, nil)
+      Agent::Lock::Platform.current = Agent::Lock::Platform::Windows.new(api: api)
+    end
+
+    after do
+      Agent::Lock::Platform.current = nil
+      described_class.instance_variable_set(:@session_pid, nil)
+    end
+
+    # Two snapshots in all: one for the whole walk, one for the start time
+    # the evidence carries. Asked one question at a time, the walk alone took three.
+    it "is the first ancestor that is not a shell, found from one snapshot" do
+      aggregate_failures do
+        expect(described_class.new(env: {}).evidence[:pid]).to eq(900)
+        expect(api).to have_received(:processes).twice
+      end
+    end
+
+    it "is the shell itself when its listed parent is a stranger started after it" do
+      born[900] = 4
+
+      expect(described_class.new(env: {}).evidence[:pid]).to eq(shell)
+    end
+  end
 end
