@@ -85,6 +85,60 @@ RSpec.describe Agent::Lock::CLI::Commands::Show do
     end
   end
 
+  # Two databases, so reading the wrong one is visible. REDIS_URL names the
+  # first, which is the Redis every verb finds in a checkout recorded for
+  # redis; the second is only ever named.
+  context "when no Redis is named" do
+    let(:other_url) { RedisHelpers::SECOND_TEST_REDIS_URL }
+
+    before do
+      skip "no Redis on #{other_url}" unless redis_reachable?(other_url)
+      Redis.new(url: other_url).flushdb
+      set_environment_variable("AGENT_LOCK_BACKEND", "redis")
+      agent_lock("acquire workflow 'cutting'")
+      agent_lock("acquire docs 'writing' -u #{other_url}")
+    end
+
+    after { Redis.new(url: other_url).flushdb if redis_reachable?(other_url) }
+
+    it "reads the Redis this checkout's locks are in, as list does" do
+      command = agent_lock("show repo")
+
+      aggregate_failures do
+        expect(command).to have_exit_status(0)
+        expect(command.stdout).to include("workflow/**")
+        expect(command.stdout).not_to include("docs/**")
+        expect(agent_lock("list").stdout).to include("workflow/**")
+      end
+    end
+
+    it "reads AGENT_LOCK_REDIS_URL over it" do
+      set_environment_variable("AGENT_LOCK_REDIS_URL", other_url)
+
+      output = agent_lock("show repo").stdout
+
+      expect([output.include?("docs/**"), output.include?("workflow/**")]).to eq([true, false])
+    end
+
+    it "reads -u over both" do
+      set_environment_variable("AGENT_LOCK_REDIS_URL", url)
+
+      output = agent_lock("show repo -u #{other_url}").stdout
+
+      expect([output.include?("docs/**"), output.include?("workflow/**")]).to eq([true, false])
+    end
+  end
+
+  it "searches REDIS_URL, and binds nothing, in a checkout where no lock was ever taken" do
+    command = agent_lock("show repos")
+
+    aggregate_failures do
+      expect(command).to have_exit_status(0)
+      expect(command.stdout).to include("No locks in Redis.")
+      expect(Agent::Lock::Store.recorded(Agent::Lock::Tree.for(expand_path(".")))).to be_nil
+    end
+  end
+
   it "reads the checkout it runs in when no repository is named" do
     agent_lock("acquire workflow 'cutting' -u #{url}")
 
@@ -136,6 +190,19 @@ RSpec.describe Agent::Lock::CLI::Commands::Show do
 
     it "says nothing of it for another repository" do
       expect(agent_lock("show repo kigster/other -u #{url}").stdout).not_to include("file store")
+    end
+
+    it "refuses, with no Redis named, and names the command that lists them" do
+      %w[repos repo].each do |subcommand|
+        command = agent_lock("show #{subcommand}")
+
+        aggregate_failures do
+          expect(command).to have_exit_status(2)
+          expect(command.stdout).to be_empty
+          expect(command.stderr).to include("this checkout's locks are in the file store, and `show` reads only Redis")
+          expect(command.stderr).to include("HINT: run 'agent-lock list'")
+        end
+      end
     end
   end
 

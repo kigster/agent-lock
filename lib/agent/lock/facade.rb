@@ -5,6 +5,7 @@ require_relative "facade/session"
 require_relative "facade/refusal"
 require_relative "facade/memo"
 require_relative "facade/async"
+require_relative "store/index_source"
 
 module Agent
   # {Facade} and the process-wide facades {.local} and {.distributed}.
@@ -302,26 +303,31 @@ module Agent
       def version = VERSION
 
       # `alock show repos`. Redis only: the file store keeps one checkout's locks
-      # and has no list of repositories.
+      # and has no list of repositories. Reads the Redis `alock` would, see
+      # {Store::IndexSource}: `redis_url`, then `AGENT_LOCK_REDIS_URL`, then the
+      # store the checkout `dir` is in recorded.
       #
+      # @param dir [String] the checkout whose recorded store is read
       # @param redis_url [String, nil] that one Redis, with no fallback when given
       # @return [Array<Store::RedisIndex::Repo>]
+      # @raise [Store::Mismatch] when that checkout's locks are in the file store
       # @raise [Store::Unreachable] when Redis does not answer
-      def show_repos(redis_url: nil) = Store::RedisIndex.open(redis_url).repos
+      def show_repos(dir: Dir.pwd, redis_url: nil) = Store::IndexSource.for(dir:, redis_url:).repos
 
-      # `alock show repo [owner/name]`. Redis only, same as {#show_repos}.
+      # `alock show repo [owner/name]`. Redis only, and the same Redis, as {#show_repos}.
       #
       # @param repo [String, nil] `owner/name`, `github.com/owner/name`, or
       #   `host/owner/name` on another forge; nil for the checkout `dir` is in
-      # @param dir [String] the checkout whose origin remote names the
-      #   repository when `repo` is nil
+      # @param dir [String] the checkout whose recorded store is read, and
+      #   whose origin remote names the repository when `repo` is nil
       # @param redis_url [String, nil]
       # @return [Array<Store::RedisIndex::Lock>]
       # @raise [Error] when `repo` is a bare name, or is nil and `dir` is in
       #   no checkout with an origin remote
+      # @raise [Store::Mismatch] when that checkout's locks are in the file store
       # @raise [Store::Unreachable] when Redis does not answer
       def show_repo(repo = nil, dir: Dir.pwd, redis_url: nil)
-        Store::RedisIndex.open(redis_url).locks(repo || Store::RedisIndex.slug_for(dir))
+        Store::IndexSource.for(dir:, redis_url:).locks(repo || Store::RedisIndex.slug_for(dir))
       end
 
       private

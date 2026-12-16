@@ -4,7 +4,7 @@ require "dry/cli/ui"
 require "shellwords"
 require "socket"
 require_relative "base"
-require_relative "../../store/redis_index"
+require_relative "../../store/index_source"
 require_relative "../../grammar"
 
 module Agent
@@ -15,6 +15,11 @@ module Agent
         # `--dir` would name a checkout they never open, and the file store
         # has nothing for them to read.
         #
+        # Which Redis is the one every other verb would use here: `-u`, then
+        # AGENT_LOCK_REDIS_URL, then the store this checkout recorded. A
+        # checkout bound to the file store is refused rather than shown some
+        # other Redis. See {Store::IndexSource}.
+        #
         # @abstract
         class Show < Base
           include Dry::CLI::UI
@@ -24,8 +29,10 @@ module Agent
           def self.inherited(subclass)
             super
             subclass.option :redis_url, type: :string, aliases: ["-u"],
-                                        desc: "The one Redis to use, with no fallback " \
-                                              "(env: AGENT_LOCK_REDIS_URL, else REDIS_URL)"
+                                        desc: "The one Redis to read, with no fallback (env: " \
+                                              "AGENT_LOCK_REDIS_URL). Without either, the Redis this " \
+                                              "checkout's locks are in; outside a checkout, REDIS_URL " \
+                                              "or the local Redis"
           end
 
           private
@@ -33,12 +40,13 @@ module Agent
           # @param options [Hash]
           # @return [Store::RedisIndex]
           # @raise [Dry::CLI::Error] when `--redis-url` is present and empty
+          # @raise [Store::Mismatch] when this checkout's locks are in the file store
           # @raise [Store::Unreachable] when Redis does not answer
           def index(options)
             url = options[:redis_url]&.strip
             raise Dry::CLI::Error, "--redis-url is empty" if url && url.empty?
 
-            Store::RedisIndex.open(url || Store.named_redis_url)
+            Store::IndexSource.for(redis_url: url)
           end
 
           # @param rows [Array<Array<#to_s>>]
