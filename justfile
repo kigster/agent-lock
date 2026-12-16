@@ -102,16 +102,28 @@ package: build
     mkdir -p pkg
     gem build {{ gem_name }}.gemspec --output "{{ gem_file }}"
 
-    # bsdtar (macOS) and GNU tar print the same `-rw-r--r--` mode column. Only
-    # files and directories are judged: a symlink's own mode is never used,
-    # readers follow it to the target, which is checked as a regular file.
-    unreadable=$(tar -xOf "{{ gem_file }}" data.tar.gz | tar -tzvf - | awk '$1 ~ /^[-d]/ && $1 !~ /^[-d]r..r..r/')
+    {{ just_executable() }} check-modes "{{ gem_file }}"
+
+# Fails unless the packed gem is judged in full: its listing must contain
+# lib/agent/lock.rb, so an empty or unreadable listing is a failure, not a pass.
+# Only files and directories are judged: a symlink's own mode is never used,
+# readers follow it to the target, which is checked as a regular file.
+# bsdtar (macOS) and GNU tar print the same `-rw-r--r--` mode column.
+check-modes file=gem_file:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    listing=$(tar -xOf "{{ file }}" data.tar.gz | tar -tzvf -)
+    if ! grep -q ' lib/agent/lock\.rb$' <<<"${listing}"; then
+        echo "check-modes: {{ file }} does not list lib/agent/lock.rb, so its modes cannot be judged" >&2
+        exit 1
+    fi
+    unreadable=$(awk '$1 ~ /^[-d]/ && $1 !~ /^[-d]r..r..r/' <<<"${listing}")
     if [[ -n "${unreadable}" ]]; then
-        echo "package: {{ gem_file }} holds entries other users cannot read:" >&2
+        echo "check-modes: {{ file }} holds entries other users cannot read:" >&2
         echo "${unreadable}" >&2
         exit 1
     fi
-    echo "packaged {{ gem_file }}: every entry is world-readable"
+    echo "{{ file }}: every entry is world-readable"
 
 # `gem push` rather than `rake release`: release also guards the tree, tags and
 # pushes git — which `just release` does deliberately and separately — and it
