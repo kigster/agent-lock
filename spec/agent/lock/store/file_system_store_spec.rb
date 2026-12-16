@@ -197,7 +197,8 @@ RSpec.describe Agent::Lock::Store::FileSystemStore, type: :checkout do
 
     # Windows refuses to rename over a file another handle has open, which
     # is every `list` that happens to be reading it, so EACCES there is
-    # contention to wait out. Stubbed, since this runs on any platform.
+    # contention to wait out. The platform is swapped and the refusals
+    # stubbed, since this runs on any operating system.
     context "when the rename over the lock is refused" do
       let(:scope) { Agent::Lock::Scope.parse("workflow/**", tree: tree) }
       let(:identity) { Agent::Lock::Identity.new(env: { "AGENT_ID" => "luke-backend" }) }
@@ -206,6 +207,11 @@ RSpec.describe Agent::Lock::Store::FileSystemStore, type: :checkout do
 
       # The backoff really sleeps: about a second for the example that runs out of tries.
       before { store.create(record) }
+
+      after { Agent::Lock::Platform.current = nil }
+
+      # @param platform [Agent::Lock::Platform::Posix, Agent::Lock::Platform::Windows]
+      def on(platform) = Agent::Lock::Platform.current = platform
 
       # @param refusals [Integer] how many renames fail before one goes through
       def refuse_renames(refusals)
@@ -216,7 +222,7 @@ RSpec.describe Agent::Lock::Store::FileSystemStore, type: :checkout do
       end
 
       it "tries again on Windows until it goes through" do
-        allow(Gem).to receive(:win_platform?).and_return(true)
+        on(Agent::Lock::Platform::Windows.new)
         refuse_renames(3)
 
         store.update(record.with(intent: "renewed"))
@@ -229,7 +235,7 @@ RSpec.describe Agent::Lock::Store::FileSystemStore, type: :checkout do
       end
 
       it "gives up on Windows after a bounded number of tries, leaving no temp file behind" do
-        allow(Gem).to receive(:win_platform?).and_return(true)
+        on(Agent::Lock::Platform::Windows.new)
         refuse_renames(Float::INFINITY)
 
         aggregate_failures do
@@ -240,7 +246,7 @@ RSpec.describe Agent::Lock::Store::FileSystemStore, type: :checkout do
       end
 
       it "raises at once elsewhere, where a refusal is a real one" do
-        allow(Gem).to receive(:win_platform?).and_return(false)
+        on(Agent::Lock::Platform::Linux.new)
         refuse_renames(1)
 
         aggregate_failures do

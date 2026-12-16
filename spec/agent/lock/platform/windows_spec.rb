@@ -178,6 +178,10 @@ RSpec.describe Agent::Lock::Platform::Windows do
     end
   end
 
+  it "waits out a refused rename, which is somebody reading the file" do
+    expect(platform.contended_rename?).to be(true)
+  end
+
   describe "#portable" do
     it "reads backslashes as separators" do
       expect(platform.portable('lib\billing\**')).to eq("lib/billing/**")

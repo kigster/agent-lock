@@ -94,6 +94,13 @@ module Agent
         # @return [String]
         def portable(path) = path.tr("\\", "/")
 
+        # `MoveFileEx` refuses to replace a file while any other handle is
+        # open on it, whatever that handle's sharing mode, so an EACCES from
+        # a rename is usually a reader that will be gone in a moment.
+        #
+        # @return [Boolean] true
+        def contended_rename? = true
+
         private
 
         # @return [Array<ProcessEntry>] every process still running; one that

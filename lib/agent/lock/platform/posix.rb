@@ -100,6 +100,10 @@ module Agent
         # @return [String] the same: a backslash is a glob escape here, not a separator
         def portable(path) = path
 
+        # @return [Boolean] false: a rename here replaces an open file, so
+        #   an EACCES from one is a real refusal, not somebody reading it
+        def contended_rename? = false
+
         private
 
         # Nothing printed means the process is gone only when this `ps`

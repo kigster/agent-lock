@@ -21,6 +21,7 @@ module Agent
     # - which process names are shells ({Posix#shell?}).
     #
     # - how a typed path is spelled portably ({Posix#portable}).
+    # - whether a refused rename is worth waiting out ({Posix#contended_rename?}).
     #
     # {Darwin} and {Linux} share `ps` through {Posix} and differ in the
     # node reads. {Windows} asks Win32 through fiddle. Any other platform

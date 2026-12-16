@@ -38,6 +38,9 @@ module Agent
         # @param path [String]
         # @return [String] as typed
         def portable(path) = path
+
+        # @return [Boolean] false: an EACCES from a rename is taken at its word
+        def contended_rename? = false
       end
     end
   end

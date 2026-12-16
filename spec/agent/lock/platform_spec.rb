@@ -22,6 +22,10 @@ RSpec.describe Agent::Lock::Platform do
   describe described_class::Posix do
     subject(:platform) { described_class.new }
 
+    it "takes a refused rename at its word, since a rename here replaces an open file" do
+      expect(platform.contended_rename?).to be(false)
+    end
+
     it "answers the process questions about this process", :posix do
       aggregate_failures do
         expect(platform.command(Process.pid)).to match(%r{\A[^/]+\z})
@@ -161,6 +165,7 @@ RSpec.describe Agent::Lock::Platform do
           expect { platform.public_send(question, Process.pid) }.to raise_error(Agent::Lock::Platform::Unanswerable)
         end
         expect([platform.machine, platform.boot_session, platform.shell?("bash")]).to eq([nil, nil, true])
+        expect(platform.contended_rename?).to be(false)
       end
     end
 

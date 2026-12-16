@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require_relative "../error"
+require_relative "../platform"
 require_relative "../record"
 
 require "fileutils"
@@ -224,7 +225,7 @@ module Agent
           begin
             File.rename(temp, path)
           rescue Errno::EACCES
-            if Gem.win_platform? && (attempts -= 1).positive?
+            if Platform.current.contended_rename? && (attempts -= 1).positive?
               sleep(delay * rand(1.0..2.0))
               delay = [delay * 2, 0.05].min
               retry
