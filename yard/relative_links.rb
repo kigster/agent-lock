@@ -1,5 +1,7 @@
 # frozen_string_literal: true
 
+require "yard"
+
 # Points repo-relative links at the pages YARD built for those files.
 #
 # README.md links to its sibling files the way GitHub wants,
@@ -7,7 +9,11 @@
 # +file.CHANGELOG.html+, so the link as written 404s. This module rewrites it
 # afterwards, so README.md stays as GitHub wants it.
 #
-# It has no dependency on YARD: +yard/alerts.rb+ supplies the targets.
+# Loaded by +-e ./yard/relative_links.rb+ in .yardopts (the +./+ matters: YARD
+# searches +$LOAD_PATH+ first). The rewrite is a string substitution, never a
+# URI parse, so a malformed href cannot raise and fail the docs build; it is
+# simply not a known file and stays as written. yard-gfm does not do this
+# yet; delete this file when it does.
 module RelativeLinks
   # Rewrites every +href+ that names a known file, keeping a +#fragment+.
   #
@@ -22,4 +28,27 @@ module RelativeLinks
       page ? %(href="#{page}#{Regexp.last_match(2)}") : link
     end
   end
+end
+
+if defined?(YARD::Templates::Helpers::HtmlHelper)
+  module RelativeLinks
+    # Post-processes the HTML YARD produces from markdown.
+    module MarkdownHook
+      # @param text [String] markdown
+      # @return [String] HTML with links to extra files pointing at their pages
+      def html_markup_markdown(text)
+        RelativeLinks.convert(super, file_page_targets)
+      end
+
+      private
+
+      # @return [Hash{String => String}] each extra file's path => its page
+      def file_page_targets
+        files = respond_to?(:options) && options.respond_to?(:files) ? options.files : []
+        files.to_h { |file| [file.filename, url_for_file(file)] }
+      end
+    end
+  end
+
+  YARD::Templates::Helpers::HtmlHelper.prepend(RelativeLinks::MarkdownHook)
 end

@@ -221,6 +221,8 @@ GEM
     win32ole (1.9.3)
     wisper (2.0.1)
     yard (0.9.46)
+    yard-gfm (0.1.0)
+      yard (~> 0.9)
 
 PLATFORMS
   arm64-darwin
@@ -243,6 +245,7 @@ DEPENDENCIES
   rubocop-rspec
   simplecov
   yard
+  yard-gfm (~> 0.1)
 
 CHECKSUMS
   agent-lock (5.0.0)
@@ -341,6 +344,7 @@ CHECKSUMS
   win32ole (1.9.3) sha256=01f43dc5dc13806e6e58204f538b4a28f3d85968ea89074abc9a3cd118e94d96
   wisper (2.0.1) sha256=ce17bc5c3a166f241a2e6613848b025c8146fce2defba505920c1d1f3f88fae6
   yard (0.9.46) sha256=9b1ee37b5da942811dc584d8bb2dfd0efca0a72c44be30bf8282c34955902855
+  yard-gfm (0.1.0) sha256=5822ca83c2e5143ae26fc91ff36d293ddaaac7f5d68110e8eadb8f4729933c9c
 
 BUNDLED WITH
   4.1.1

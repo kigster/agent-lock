@@ -24,6 +24,12 @@ RSpec.describe RelativeLinks do
       expect(described_class.convert(html, targets)).to eq(html)
     end
 
+    it "leaves malformed hrefs untouched instead of raising" do
+      html = %(<a href="http://[bad">a</a><a href="%zz CHANGELOG.md">b</a><a href="">c</a><a href>d</a>)
+
+      expect(described_class.convert(html, targets)).to eq(html)
+    end
+
     it "does nothing without targets" do
       expect(described_class.convert(%(<a href="CHANGELOG.md">x</a>), {})).to eq(%(<a href="CHANGELOG.md">x</a>))
     end
