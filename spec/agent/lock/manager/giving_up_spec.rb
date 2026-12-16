@@ -73,6 +73,15 @@ RSpec.describe Agent::Lock::Manager::GivingUp, type: :checkout do
     expect(seen).to eq([[:scan, false], [:thaw, true]])
   end
 
+  it "names on STDERR the files it released but could not thaw" do
+    record = take("workflow/**", "luke")
+    store.update(record.with(frozen_paths: %w[workflow/a.rb]))
+    allow(Agent::Lock::Manager::Thaw).to receive(:call).and_return(%w[workflow/a.rb])
+
+    expect { giving_up.release_all(under:) }
+      .to output(%r{released workflow/\*\*, but could not thaw workflow/a\.rb}).to_stderr
+  end
+
   it "drops nothing on a dry run" do
     take("workflow/**", "luke")
 

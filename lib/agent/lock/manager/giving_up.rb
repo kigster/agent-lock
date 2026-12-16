@@ -12,6 +12,10 @@ module Agent
       # the store's mutex: {Manager} keeps the mutex, and turns what each
       # verb returns into a Result.
       class GivingUp
+        # What `release-all` says about a lock it deleted but whose frozen
+        # files it could not thaw, which would otherwise stay `uchg` unnoticed.
+        NOT_THAWED = "released %<scope>s, but could not thaw %<paths>s: clear them with `chflags -R nouchg <dir>`"
+
         # What `release-all` says about the locks it found changed, or gone,
         # by the time it came to delete them.
         LEFT_ALONE = "%<count>d lock(s) changed after they were read, and were left alone"
@@ -110,7 +114,10 @@ module Agent
         #   thawed, and those left alone because they changed
         def give_back(records)
           released, changed = records.partition { |record| @store.delete_if_unchanged(record) }
-          released.each { |record| Thaw.call(record) }
+          released.each do |record|
+            stuck = Thaw.call(record)
+            warn(format(NOT_THAWED, scope: record.scope, paths: stuck.join(", "))) if stuck.any?
+          end
           [released, changed]
         end
 

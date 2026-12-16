@@ -31,6 +31,12 @@ module Agent
       # dropped first, so no claim is left behind half-enforced.
       class TooBroad < Error; end
 
+      # Raised when the checkout's boot id or inode cannot be read: files
+      # frozen without them could never be thawed. Nothing here is too broad,
+      # so a caller that rescues {TooBroad} to suggest `--allow-wide` does not
+      # catch it. The lock it was asked for is dropped first, as for {TooBroad}.
+      class Unthawable < Error; end
+
       # Path segments no scope may freeze through, at any depth.
       #
       # `.git` is git's bookkeeping, not content: with the index or a ref
@@ -103,7 +109,7 @@ module Agent
       def apply(paths, tree:, wide: false)
         raise TooBroad, "--enforce needs macOS; this is #{RUBY_PLATFORM}" unless supported?
         if Locality.of(tree.root).nil?
-          raise TooBroad, "--enforce needs this checkout's boot id and inode, to thaw it later, and cannot read them"
+          raise Unthawable, "--enforce needs this checkout's boot id and inode, to thaw it later, and cannot read them"
         end
         return [] if paths.empty?
 

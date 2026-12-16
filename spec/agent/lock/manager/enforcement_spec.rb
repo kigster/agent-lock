@@ -94,4 +94,14 @@ RSpec.describe Agent::Lock::Manager::Enforcement, type: :checkout do
     expect { luke.acquire("workflow/**", enforce: true) }.to raise_error(Agent::Lock::Freeze::TooBroad)
     expect(standing).to be_nil
   end
+
+  it "drops its own claim when the freeze is refused as unthawable, which is not too broad" do
+    allow(Agent::Lock::Freeze).to receive(:apply).and_raise(Agent::Lock::Freeze::Unthawable, "no boot id")
+
+    aggregate_failures do
+      expect { luke.acquire("workflow/**", enforce: true) }.to raise_error(Agent::Lock::Freeze::Unthawable)
+      expect(Agent::Lock::Freeze::Unthawable.ancestors).not_to include(Agent::Lock::Freeze::TooBroad)
+      expect(standing).to be_nil
+    end
+  end
 end

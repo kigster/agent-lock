@@ -67,7 +67,7 @@ RSpec.describe Agent::Lock::Freeze, type: :checkout do
 
       aggregate_failures do
         expect { luke.acquire("workflow/**", enforce: true) }
-          .to raise_error(described_class::TooBroad, /cannot read them/)
+          .to raise_error(described_class::Unthawable, /cannot read them/)
         expect(luke.list.records).to be_empty
       end
     ensure

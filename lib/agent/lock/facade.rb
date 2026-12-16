@@ -161,6 +161,7 @@ module Agent
       # @raise [Refused] held by another agent, interrupted work, or exactly your parent's scope
       # @raise [Scope::Invalid] when the scope is empty or outside the checkout
       # @raise [Freeze::TooBroad] when `enforce` exceeds the limit without `allow_wide`
+      # @raise [Freeze::Unthawable] when `enforce` cannot read the checkout's boot id or inode
       def acquire(scope, intent = nil, enforce: false, allow_wide: false, **session)
         result = Refusal.check!(
           @session.manager(**session).acquire(scope, intent: intent || "unspecified", enforce:, wide: allow_wide),
