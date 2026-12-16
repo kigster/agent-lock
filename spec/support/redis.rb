@@ -11,9 +11,11 @@ module RedisHelpers
   # so a search for Redis that names none lands here too.
   TEST_REDIS_URL = "redis://127.0.0.1:6379/15"
 
-  # A second database the suite owns, for specs that need two separate Redis
-  # lockers (facade_redis_spec.rb). Fixed for the same reason, and flushed
-  # only by those specs.
+  # A second database the suite owns, for specs that need two separate
+  # Redises: facade_redis_spec.rb (two lockers, and the facade's show
+  # methods), store/index_source_spec.rb and cli/commands/show_spec.rb
+  # (which Redis `show` reads). Fixed for the same reason, and flushed only
+  # by those specs.
   SECOND_TEST_REDIS_URL = "redis://127.0.0.1:6379/14"
 
   # @param url [String]
