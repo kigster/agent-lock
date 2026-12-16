@@ -217,10 +217,22 @@ module Agent
       # sub-agents in that Redis, in every repository and under every key
       # format; on the file store, this repository's.
       #
+      # A lock it released but whose frozen files it could not thaw (taken
+      # on another machine, or by a 4.x gem) is returned, not printed:
+      # `result.unthawed` lists each, with `paths`, the checkout they are in
+      # (`tree`) and `host` when that is another machine, and
+      # `result.warnings` words them as the CLI prints them on STDERR.
+      #
+      # @example
+      #   result = locker.release_all
+      #   result.warnings.each { |line| logger.warn(line) }
+      #   result.unthawed.map { |stuck| [stuck.host, stuck.tree, stuck.paths] }
+      #
       # @param dry_run [Boolean] release nothing, and return what would go
       # @param session [Hash] `dir:`, `agent_id:`, `parent_id:`, `stale_minutes:`,
       #   `ttl:`, `session_name:`
-      # @return [Manager::Result] what was released, or would have been
+      # @return [Manager::Result] what was released, or would have been, and
+      #   in `unthawed` what it released but could not thaw
       def release_all(dry_run: false, **session) = @session.manager(**session).release_all(dry_run:)
 
       # `alock break`: drop somebody else's lock. Announce it first. When

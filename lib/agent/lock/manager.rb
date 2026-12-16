@@ -5,6 +5,7 @@ require_relative "identity"
 require_relative "manager/enforcement"
 require_relative "manager/lookup"
 require_relative "manager/renewal"
+require_relative "manager/result"
 require_relative "manager/giving_up"
 require_relative "manager/switch"
 require_relative "manager/thaw"
@@ -28,22 +29,6 @@ module Agent
       # nothing of this session's to renew, which exited 0 and let an agent
       # that reached the wrong store believe its locks were safe.
       FAILING = %i[held refused not_found none_held interrupted parent_scope occupied ambiguous].freeze
-
-      # What every Manager verb returns.
-      #
-      # @!attribute [r] status
-      #   @return [Symbol] what happened, such as :acquired, :held or :not_found
-      # @!attribute [r] records
-      #   @return [Array<Record>] the records involved, the subject first
-      # @!attribute [r] message
-      #   @return [String, nil] a warning worth printing, such as a partial freeze
-      Result = Data.define(:status, :records, :message) do
-        # @return [Integer] what the process should exit with
-        def code = FAILING.include?(status) ? 1 : 0
-
-        # @return [Record, nil] the one record most results are about
-        def record = records.first
-      end
 
       # Minutes untouched before a lock is reported STALE. A display hint
       # only: when a lock expires is its time limit's business, see {Ttl}.
@@ -250,7 +235,8 @@ module Agent
       # Only the deletes hold the mutex, not the scan before them.
       #
       # @param dry_run [Boolean] report what would be released, and release nothing
-      # @return [Result] :released, with every record it released, or would have
+      # @return [Result] :released, with every record it released, or would have, and in
+      #   {Result#unthawed} those whose frozen files it could not thaw
       def release_all(dry_run: false) = result(*giving_up.release_all(dry_run:, under: method(:exclusively)))
 
       # Take a lock from whoever holds it: see {GivingUp#break_lock}.
@@ -487,8 +473,9 @@ module Agent
       # @param status [Symbol]
       # @param records [Array<Record>]
       # @param message [String, nil]
+      # @param unthawed [Array<Unthawed>]
       # @return [Result]
-      def result(status, records, message = nil) = Result.new(status:, records:, message:)
+      def result(status, records, message = nil, unthawed = []) = Result.new(status:, records:, message:, unthawed:)
     end
   end
 end

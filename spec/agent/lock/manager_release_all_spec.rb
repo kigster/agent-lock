@@ -146,6 +146,29 @@ RSpec.describe Agent::Lock::Manager, type: :checkout do
     end
   end
 
+  # Another repository's lock, taken on another machine by an older gem: its
+  # files cannot be thawed from here, and the path alone does not say where
+  # they are.
+  context "when a lock it releases froze files it cannot thaw" do
+    before do
+      frozen = older_lock("luke", "lib/**").sub("status: active\n", "status: active\nfrozen_paths:\n- lib/a.rb\n")
+      redis.set(v4_key, frozen)
+    end
+
+    it "returns the checkout and the host they are on" do
+      unthawed = released.unthawed
+
+      expect(unthawed.map { [it.tree, it.host, it.paths] }).to eq([["/srv/old", "build-box", ["lib/a.rb"]]])
+    end
+
+    it "words it among the result's warnings" do
+      expect(released.warnings).to eq(
+        ["released lib/**, but could not thaw lib/a.rb in /srv/old on host build-box: " \
+         "clear them on that host with `chflags -R nouchg /srv/old`"]
+      )
+    end
+  end
+
   it "releases nothing on a dry run, and says what it would" do
     preview = manager_in(here, "luke").release_all(dry_run: true)
 
