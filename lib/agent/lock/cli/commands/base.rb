@@ -169,11 +169,18 @@ module Agent
           def picker(record, verb)
             command = "#{program} #{verb} #{shell(record.scope)}"
             return "#{command} --branch #{shell(record.branch)}" if record.branch
-            return "#{command} --dir #{shell(record.tree)}" if File.directory?(record.tree.to_s)
+            return "#{command} --dir #{shell(record.tree)}" if here?(record)
 
             "no command picks it here: taken on a detached HEAD in #{printable(record.tree)}, " \
               "which is not on this machine; it lapses at #{lapses_at(record)}"
           end
+
+          # A checkout at the same path on another machine is not the one that
+          # took the lock, and `--dir` there would not find it.
+          #
+          # @param record [Record]
+          # @return [Boolean] the checkout that took it is on this machine, and still there
+          def here?(record) = record.taken_in?([record.tree]) && File.directory?(record.tree.to_s)
 
           # @param record [Record]
           # @return [String] ISO 8601, UTC, or `its time limit` without a readable timestamp

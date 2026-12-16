@@ -10,15 +10,16 @@ RSpec.describe Agent::Lock::CLI do
   # @param branch [String, nil] nil for a detached HEAD
   # @param agent [String]
   # @param taken_in [String] the checkout it says it was taken in
+  # @param node [Hash] the machine it says it was taken on, when not this one
   # @return [void]
-  def plant_on(branch, agent: "builder", taken_in: "/gone/#{branch}")
+  def plant_on(branch, agent: "builder", taken_in: "/gone/#{branch}", **node)
     cd(".") do
       tree = Agent::Lock::Tree.for
       identity = Agent::Lock::Identity.new(env: { "AGENT_ID" => agent })
       record = Agent::Lock::Record.build(
         scope: Agent::Lock::Scope.parse("docs/**", tree: tree), tree: tree, identity: identity, intent: "planted"
       )
-      Agent::Lock::Store.for(tree).create(record.with(id: "docs-#{branch}", branch: branch, tree: taken_in))
+      Agent::Lock::Store.for(tree).create(record.with(id: "docs-#{branch}", branch: branch, tree: taken_in, **node))
     end
   end
 
@@ -136,6 +137,13 @@ RSpec.describe Agent::Lock::CLI do
       hint = %r{no command picks it here: taken on a detached HEAD in /gone/, which is not on this machine; }
 
       expect(agent_lock("release docs").stderr).to match(/#{hint}it lapses at \d{4}-\S+Z/)
+    end
+
+    it "does not offer --dir for a checkout at the same path on another machine" do
+      plant_on("feature-x", agent: "test-agent")
+      plant_on(nil, agent: "test-agent", taken_in: Dir.tmpdir, **another_node)
+
+      expect(agent_lock("release docs").stderr).to include("no command picks it here")
     end
   end
 
