@@ -3,7 +3,7 @@ name: agent-lock
 description: Use when several agents or sub-agents write in one checkout or worktree, before creating or editing files there, when launching sub-agents that may also write files, or when `alock` or `agent-lock` answers REFUSED, HELD, STALE, AMBIGUOUS, INTERRUPTED WORK or ERROR. Use when a software factory is in use that spans more than one server, where the same repo may be checked out in different locations.
 license: MIT
 metadata:
-  version: "5.0.0"
+  version: "5.0.1"
   author: Konstantin Gredeskoul
 allowed-tools: "Bash(alock *) Bash(git:*) Bash(gh:*) Read Write"
 compatibility: Requires Ruby 4.0 or later, on macOS, Linux or Windows; `--enforce` works on macOS only
