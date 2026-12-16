@@ -117,12 +117,20 @@ module Agent
         # Every write holds the mutex, so the file cannot go between this
         # check and the rename.
         #
+        # Nor one past its own limit. A lapsed Redis key is gone the moment
+        # it lapses, but a lapsed file stays on disk until the next sweep,
+        # and `note` does not sweep: a late note reset `updated_at` and
+        # revived a claim that every other session had been told was over.
+        # A lock that states no limit, one a 4.x gem wrote, is left to the
+        # sweep, which judges it by the reader's limit, see Ttl.unstated.
+        #
         # @param record [Record]
-        # @return [Boolean] false when the lock was gone, and nothing was written
+        # @return [Boolean] false when the lock was gone or had lapsed, and
+        #   nothing was written
         # rubocop:disable-next Naming/PredicateMethod
         def update(record)
           path = record.path || path_for(record.id)
-          return false unless File.exist?(path)
+          return false unless File.exist?(path) && !lapsed?(path)
 
           temp = "#{path}.#{Process.pid}.#{SecureRandom.hex(6)}.tmp"
           File.write(temp, record.to_markdown)
@@ -171,6 +179,14 @@ module Agent
         def mutex_path = File.join(dir, MUTEX)
 
         private
+
+        # @param path [String] a lock file
+        # @return [Boolean] whether the lock in it has outlived the limit it
+        #   states; false for one that states none, or cannot be read
+        def lapsed?(path)
+          stored = Record.read(path)
+          !stored&.ttl.nil? && stored.lapsed?(stored.ttl)
+        end
 
         # Polls with a non-blocking flock rather than blocking on it, because
         # a blocking flock cannot be given up on: an agent stuck behind a

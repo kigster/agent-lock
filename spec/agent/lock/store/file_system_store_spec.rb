@@ -134,6 +134,44 @@ RSpec.describe Agent::Lock::Store::FileSystemStore, type: :checkout do
       expect([store.update(record), store.find(scope)]).to eq([false, nil])
     end
 
+    # A lapsed Redis key is gone, so a late write finds nothing to update. A
+    # lapsed file waits on disk for the next sweep, and `note` does not sweep.
+    context "with a lock past its own limit, not yet swept" do
+      let(:scope) { Agent::Lock::Scope.parse("workflow/**", tree: tree) }
+      let(:identity) { Agent::Lock::Identity.new(env: { "AGENT_ID" => "luke-backend" }) }
+      let(:taken) { Agent::Lock::Record.build(scope: scope, tree: tree, identity: identity, intent: "installer") }
+
+      before { store.create(taken) }
+
+      it "refuses a late note, and leaves the lock lapsed" do
+        travel(taken.ttl + 1)
+
+        expect([store.update(store.find(scope).note("late")), store.find(scope).to_markdown])
+          .to eq([false, taken.to_markdown])
+      end
+
+      it "refuses a late touch" do
+        travel(taken.ttl + 1)
+
+        expect(store.update(store.find(scope).touched(ttl: taken.ttl))).to be(false)
+      end
+
+      it "still takes a note inside the limit" do
+        travel(taken.ttl - 60)
+
+        expect([store.update(store.find(scope).note("halfway")), store.find(scope).intent])
+          .to match([true, /halfway/])
+      end
+
+      it "leaves a lock that states no limit, as a 4.x gem wrote it, to the sweep" do
+        legacy = taken.with(ttl: nil)
+        store.update(legacy)
+        travel(Agent::Lock::Ttl::DEFAULT * 2)
+
+        expect(store.update(store.find(scope).note("late"))).to be(true)
+      end
+    end
+
     # A temp file named by pid alone is one file to every thread of a
     # process: the first rename takes it, and the rest raise Errno::ENOENT.
     # Manager rewrites only inside the mutex now, so nothing above the store
