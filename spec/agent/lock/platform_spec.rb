@@ -22,7 +22,7 @@ RSpec.describe Agent::Lock::Platform do
   describe described_class::Posix do
     subject(:platform) { described_class.new }
 
-    it "answers the process questions about this process" do
+    it "answers the process questions about this process", :posix do
       aggregate_failures do
         expect(platform.command(Process.pid)).to match(%r{\A[^/]+\z})
         expect(platform.parent_of(Process.pid)).to eq(Process.ppid)

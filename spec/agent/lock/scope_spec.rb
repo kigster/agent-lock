@@ -199,12 +199,19 @@ RSpec.describe Agent::Lock::Scope, type: :checkout do
     end
 
     # Whether the directory is found under its other name is the filesystem's
-    # answer, and decides only how the scope is written down.
+    # answer, and decides only how the scope is written down. On Windows Ruby's
+    # own path expansion (File.absolute_path, under Tree#relative) spells an
+    # existing name as it is on disk, so there the scope, and the id its lock
+    # is filed under, are the same whichever case was typed.
     it "meets a directory typed in another case, whether or not the filesystem finds it there" do
       typed = parse["WORKFLOW"]
+      written = if Gem.win_platform? then "workflow/**"
+                elsif case_insensitive?(checkout) then "WORKFLOW/**"
+                else "WORKFLOW"
+                end
 
       aggregate_failures do
-        expect(typed.pattern).to eq(case_insensitive?(checkout) ? "WORKFLOW/**" : "WORKFLOW")
+        expect(typed.pattern).to eq(written)
         expect(typed).to be_conflicts_with(parse["workflow/lib/cli.rb"])
         expect(parse["workflow"]).to be_conflicts_with(typed)
       end

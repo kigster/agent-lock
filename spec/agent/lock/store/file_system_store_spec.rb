@@ -40,7 +40,7 @@ RSpec.describe Agent::Lock::Store::FileSystemStore, type: :checkout do
       counter = File.join(checkout, "counter")
       File.write(counter, "0")
 
-      statuses = Array.new(4) { fork_incrementer(counter, rounds: 25) }.map { |pid| Process.wait2(pid).last }
+      statuses = Array.new(4) { spawn_incrementer(counter, rounds: 25) }.map { |pid| Process.wait2(pid).last }
 
       aggregate_failures do
         expect(statuses).to all(be_success)
@@ -270,20 +270,26 @@ RSpec.describe Agent::Lock::Store::FileSystemStore, type: :checkout do
     threads.flat_map(&:value)
   end
 
-  # @return [Integer] the child's pid
-  def fork_incrementer(counter, rounds:)
-    fork do
-      mine = described_class.new(Agent::Lock::Tree.for(checkout))
-      rounds.times do
-        mine.synchronize do
-          value = File.read(counter).to_i
-          sleep 0.001
-          File.write(counter, (value + 1).to_s)
-        end
+  # A process of its own, started with Process.spawn rather than fork so
+  # that this runs on Windows too, where the mutex is LockFileEx.
+  #
+  # @return [String] the script, given the checkout, the counter and the rounds
+  def incrementer = <<~RUBY
+    require "agent/lock"
+    checkout, counter, rounds = ARGV
+    store = Agent::Lock::Store::FileSystemStore.new(Agent::Lock::Tree.for(checkout))
+    Integer(rounds).times do
+      store.synchronize do
+        value = File.read(counter).to_i
+        sleep 0.001
+        File.write(counter, (value + 1).to_s)
       end
-      exit!(0)
-    rescue StandardError
-      exit!(1)
     end
+  RUBY
+
+  # @return [Integer] the child's pid
+  def spawn_incrementer(counter, rounds:)
+    lib = File.expand_path("../../../../lib", __dir__)
+    Process.spawn(RbConfig.ruby, "-I", lib, "-e", incrementer, checkout, counter, rounds.to_s)
   end
 end

@@ -33,7 +33,7 @@ RSpec.describe Agent::Lock::ProcessInfo do
       expect(readings.uniq.size).to eq(1)
     end
 
-    it "is the instant the process started, in ISO 8601 and UTC" do
+    it "is the instant the process started, in ISO 8601 and UTC", :posix do
       pid = Process.spawn("sleep", "30")
       reading = with_env("TZ" => "Asia/Kolkata") { described_class.started_at(pid) }
 
@@ -52,7 +52,7 @@ RSpec.describe Agent::Lock::ProcessInfo do
 
     # nil would read as "the process is gone", and the lock would be reaped
     # from under a live holder.
-    it "keeps what ps printed when that is not a date it can read" do
+    it "keeps what ps printed when that is not a date it can read", :posix do
       allow(Agent::Lock::Platform.current).to receive(:ps).and_return("since the epoch")
 
       expect(described_class.started_at(Process.pid)).to eq("since the epoch")
@@ -121,7 +121,7 @@ RSpec.describe Agent::Lock::ProcessInfo do
 
       # Without an instant to compare, the pid is the only evidence left, as
       # it is for a record that names no start time.
-      it "takes a running pid at its word when ps prints no date it can read" do
+      it "takes a running pid at its word when ps prints no date it can read", :posix do
         allow(Agent::Lock::Platform.current).to receive(:ps).and_return("since the epoch")
 
         expect(described_class.alive?(Process.pid, started: "Sat Nov 28 13:57:53 2026")).to be(true)

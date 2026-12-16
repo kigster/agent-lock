@@ -81,6 +81,11 @@ RSpec.configure do |config|
   config.expect_with(:rspec) { |c| c.syntax = :expect }
   config.include_context "a checkout", type: :checkout
 
+  # `:posix` marks an example that needs what Windows does not have:
+  # `fork`, `ps`, or POSIX signals. The file store's own exclusion is proved
+  # on Windows too, with Process.spawn (file_system_store_spec.rb).
+  config.filter_run_excluding(posix: true) if Gem.win_platform?
+
   # The default backend picks Redis when one answers locally, so a developer
   # running this suite with Redis up would otherwise have every example that
   # does not care about backend choice write real locks into their own
