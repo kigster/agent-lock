@@ -23,7 +23,7 @@
 > - The Redis key label changed to `alock-v5-…`, so 4.x and 5.x hosts sharing one Redis do not see each other's locks.
 > - Records gain `ttl`, `machine`, `boot_session` and `tree_id` (and `--json` gains `expires_at`); `Facade#renew` is new; `Facade#break_lock` now raises `Refused` on `:ambiguous`; `Identity::SHELLS` is removed.
 >
-> Upgrade every host that shares a Redis together, once `alock list`, run on the 4.x hosts in each repository, shows no held locks. A 5.x host cannot see 4.x keys; `alock release-all` on 5.0.0 is the fallback for one that was missed.
+> Upgrade every host that shares a Redis together, once `alock list`, run on the 4.x hosts in each repository, shows no held locks. A 5.x host cannot see 4.x keys; `alock release-all` on 5.0.0, run by the session that took a missed lock, deletes it but does not thaw files it froze.
 >
 > Full list: [CHANGELOG](CHANGELOG.md).
 
