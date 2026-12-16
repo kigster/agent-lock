@@ -1,6 +1,6 @@
 ---
 name: agent-lock
-description: Use when several agents or sub-agents write in one checkout or worktree, before creating or editing files there, when launching sub-agents that will also may write files, or when `alock` or `agent-lock` answers REFUSED, HELD, STALE, AMBIGUOUS, INTERRUPTED WORK or ERROR. Use when a software factory is in use that spans more than one server, where the same repo maybe checked out in different locations.
+description: Use when several agents or sub-agents write in one checkout or worktree, before creating or editing files there, when launching sub-agents that may also write files, or when `alock` or `agent-lock` answers REFUSED, HELD, STALE, AMBIGUOUS, INTERRUPTED WORK or ERROR. Use when a software factory is in use that spans more than one server, where the same repo may be checked out in different locations.
 license: MIT
 metadata:
   version: "5.0.0"
@@ -43,7 +43,7 @@ The store a checkout recorded wins over steps 1 and 2: naming the other one, wit
 
 As discussed above, `alock` uses Redis when one answers and the file store inside `.git` otherwise, and the first call in a checkout records that choice. The caller can choose instead, and should whenever somebody else chose first:
 
-- **You were given a strategy or a Redis URL** (by your orchestrator, a dispatcher, or your instructions): pass it on every `alock` call that reads or writes locks (`acquire`, `release`, `release-all`, `check`, `list`, `mine`, `note`, `resume`, `break`), not only `acquire`. `whoami` and `version` take neither flag. `-s redis` or `-s filesystem` names the store; `-u <url>` names the one Redis to use and implies `-s redis`.
+- **You were given a strategy or a Redis URL** (by your orchestrator, a dispatcher, or your instructions): pass it on every `alock` call that reads or writes locks (`acquire`, `release`, `release-all`, `check`, `list`, `mine`, `note`, `renew`, `resume`, `break`), not only `acquire`. The checkout records the backend but not the Redis URL: a bare call after a `-u` one reads another store, and `renew` there answers `Renewed 0 lock(s).` with exit 0 while your locks lapse. `whoami` and `version` take neither flag. `-s redis` or `-s filesystem` names the store; `-u <url>` names the one Redis to use and implies `-s redis`.
 
 - **`AGENT_LOCK_REDIS_URL` is already set in your environment:** it means the same as `-u` on every call, so pass no flag and do not unset or change it.
 
@@ -78,7 +78,7 @@ A dispatcher (OpenLanes, or any harness) may start you with `AGENT_ID`, `AGENT_P
 
 ## Every lock expires
 
-A lock lives **4 hours after you last touched it**, whether or not your process is still running. Another limit comes from `--ttl` (`90m`, `4h`), else `AGENT_LOCK_TTL_SECONDS`, else `agent_lock.ttl` in `.openlanes.yml`, in that order; the minimum is 60 seconds, and `0` or "forever" is refused. Acquiring the scope again, `alock note` and `alock renew` each start the clock over. Working on one scope for hours: run `alock renew` (all your locks) or `alock renew <scope>` well inside the limit, or the scope is free for the next agent while you are still writing. `renew` touches only locks signed with your own name, never a sub-agent's: each sub-agent renews its own.
+A lock lives **4 hours after you last touched it**, whether or not your process is still running. Another limit comes from `--ttl` (`90m`, `4h`), else `AGENT_LOCK_TTL_SECONDS`, else `agent_lock.ttl` in `.openlanes.yml`, in that order; the minimum is 60 seconds, and `0` or "forever" is refused. Acquiring the scope again, `alock note` and `alock renew` each start the clock over. Working on one scope for hours: run `alock renew <scope>` well inside the limit (`alock renew` alone renews all of yours), or the scope is free for the next agent while you are still writing. `renew` touches only locks signed with your own name, never a sub-agent's: each sub-agent renews its own. To confirm a lock is still held, use `renew <scope>`: it answers `NOT LOCKED` (exit 1) when the lock is gone, while a bare `renew` exits 0 even when it renewed nothing.
 
 ## Recipe
 
@@ -115,8 +115,10 @@ Make sure to quote globs.
 | `HELD ... STALE`                         | 1    | The holder is quiet, not proven dead (the tag is display only). Its lock frees itself at the time limit. Work elsewhere, ask the human, or announce, then `alock break` |
 | `INTERRUPTED WORK`                       | 1    | `alock resume` takes it over with its notes; `alock break` discards it                  |
 | `AMBIGUOUS: ... locked on N branches`    | 1    | Several branches hold the path. Run the command the hint prints: `alock release <scope> --branch <name>` for your own, `alock break ...` after announcing it |
-| `ERROR: alock: ...`                      | 2    | The command could not run: empty scope, a path outside the tree, a store mismatch, a Redis that did not answer, a `--ttl` under 60 seconds |
-| `ERROR: alock: --enforce needs ...`      | 2    | `acquire --enforce` is refused: the checkout's boot id or inode cannot be read, so its files could never be thawed. Acquire without `--enforce` |
+| `ERROR: alock: ...`                      | 2    | The command could not run: empty scope, a path outside the tree, a store mismatch, a Redis that did not answer, a time limit that is not a duration of 60 seconds or more (`--ttl`, `AGENT_LOCK_TTL_SECONDS`, `agent_lock.ttl`, or a word such as `forever`) |
+| `ERROR: alock: --enforce needs macOS ...` | 2   | `--enforce` works on macOS only. Acquire without it |
+| `ERROR: alock: --enforce needs this checkout's boot id and inode ...` | 2 | macOS only: they cannot be read, so the frozen files could never be thawed. Acquire without `--enforce` |
+| `NOT LOCKED <scope>`                     | 1    | From `renew <scope>`, `note`: you hold no lock there, or it lapsed. `acquire` it again |
 | `HINT: run 'alock ...'` under an error   | 2    | The command that gets past it. `switch-backend` moves every agent in the checkout: ask the human first |
 
 ## Common mistakes

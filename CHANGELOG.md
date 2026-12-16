@@ -20,6 +20,7 @@ Every lock now expires: four hours after its holder last touched it, on every ma
 - **`Identity::SHELLS` and `ProcessInfo.ps` are gone** ([#89]). The shell names are `Platform::Posix::SHELLS`, asked through `Platform.current.shell?(name)`; `ps` is private to `Platform::Posix`. Code that called either reads the process table through `Agent::Lock::Platform.current` now.
 - **`acquire --enforce` is refused where the checkout's boot id or inode cannot be read** ([#95]), with `Freeze::Unthawable`: files frozen without them could never be thawed. It was never possible off macOS, so the refusal shows up only where `sysctl kern.bootsessionuuid` or the stat of the checkout root fails.
 - **`AGENT_LOCK_STALE_MINUTES` only decides when a quiet lock is tagged `STALE`** ([#83]). It no longer expires a lock held on another machine: the time limit does.
+- **The bundled skill changed** ([#98]). A copy installed from 4.x teaches the old rules (no time limit, no `renew`): run `alock skills install --overwrite` to replace it.
 
 ### Added
 
@@ -267,6 +268,7 @@ First release.
 [#93]: https://github.com/kigster/agent-lock/issues/93
 [#94]: https://github.com/kigster/agent-lock/pull/94
 [#95]: https://github.com/kigster/agent-lock/pull/95
+[#98]: https://github.com/kigster/agent-lock/pull/98
 [2.1.0]: https://github.com/kigster/agent-lock/compare/v2.0.1...v2.1.0
 [3.0.0]: https://github.com/kigster/agent-lock/compare/v2.1.0...v3.0.0
 [3.1.0]: https://github.com/kigster/agent-lock/compare/v3.0.0...v3.1.0
