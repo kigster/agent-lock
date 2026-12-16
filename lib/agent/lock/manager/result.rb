@@ -27,12 +27,12 @@ module Agent
         # @param message [String, nil]
         # @param unthawed [Array<Unthawed>]
         def initialize(status:, records:, message: nil, unthawed: [])
-          super(status:, records:, message:, unthawed: unthawed.freeze)
+          super(status:, records:, message:, unthawed: unthawed.dup.freeze)
         end
 
-        # Everything this result has to warn about, one line each, for a
+        # Everything this result has to warn about, one entry each, for a
         # caller to print or log: {#message}, then each of {#unthawed} as
-        # {Unthawed#to_s} words it.
+        # {Unthawed#to_s} words it (several lines, for a wide freeze).
         #
         # @return [Array<String>]
         def warnings = [message, *unthawed.map(&:to_s)].compact
