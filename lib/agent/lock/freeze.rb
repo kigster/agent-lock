@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require_relative "error"
+require_relative "locality"
 
 module Agent
   module Lock
@@ -91,12 +92,19 @@ module Agent
       # @return [String]
       def recursive(pattern) = pattern.end_with?("**") ? "#{pattern}/*" : pattern
 
+      # A freeze the gem could not prove its way back to is refused: a thaw
+      # acts only where the lock's directory is known for certain (see
+      # Record#files_in?), so files frozen without one would stay frozen.
+      #
       # @param paths [Array<String>] relative to the tree root
       # @param tree [Tree]
       # @param wide [Boolean] allow a freeze wider than LIMIT
       # @return [Array<String>] what was frozen
       def apply(paths, tree:, wide: false)
         raise TooBroad, "--enforce needs macOS; this is #{RUBY_PLATFORM}" unless supported?
+        if Locality.of(tree.root).nil?
+          raise TooBroad, "--enforce needs this checkout's boot id and inode, to thaw it later, and cannot read them"
+        end
         return [] if paths.empty?
 
         if paths.size > LIMIT && !wide
