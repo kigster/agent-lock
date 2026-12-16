@@ -3,6 +3,7 @@
 require "socket"
 require_relative "redis_store"
 require_relative "../record"
+require_relative "../ttl"
 
 module Agent
   module Lock
@@ -13,7 +14,8 @@ module Agent
       #
       # Keys are the ones {RedisStore} writes, `[alock-<version>-<slug>]-<sha256>:<id>`.
       # The mutex beside them is not a lock and is skipped. Anything still
-      # under the old `agent-lock:` prefix is counted, never read.
+      # under the old `agent-lock:` prefix is counted by the listings, and
+      # read only by {#held_by}, so `release-all` can clear it.
       class RedisIndex
         # What every key started with before the label named the repository.
         # The old mutex was `agent-lock-mutex:`, so it does not match.
@@ -21,7 +23,18 @@ module Agent
 
         # A lock key. The slug is everything after `alock-v<major>-`
         # up to the closing bracket, which for GitHub is `owner/name`.
-        LOCK_KEY = /\A\[(?<label>alock-v\d+-(?<slug>[^\]]+))\]-(?<digest>[0-9a-f]{64}):(?<id>.+)\z/
+        LOCK_KEY = /\A\[(?<label>alock-(?<version>v\d+)-(?<slug>[^\]]+))\]-(?<digest>[0-9a-f]{64}):(?<id>.+)\z/
+
+        # A lock key 0.x to 3.x wrote: `agent-lock:<12 hex>:<id>`, the digest
+        # of the checkout's path (0.x, 2.x) or of its repository (3.x).
+        LEGACY_KEY = /\A#{Regexp.escape(LEGACY_PREFIX)}(?<digest>[0-9a-f]+):(?<id>.+)\z/
+
+        # What {#held_by} scans: every key format this gem has ever written.
+        # `[[]` is one literal `[`, see RedisStore#scan_match.
+        SCANS = ["[[]alock-v*", "#{LEGACY_PREFIX}*"].freeze
+
+        # How {.origin} names the format of a legacy key.
+        LEGACY_VERSION = "v0-v3"
 
         # One row of `show repos`.
         #
@@ -81,6 +94,22 @@ module Agent
                          "Pass it as owner/name")
         end
 
+        # @param key [String, nil] a lock's key
+        # @return [String, nil] the mutex of the repository that key belongs
+        #   to, beside its locks (RedisStore#mutex_key); nil for a legacy key
+        def self.mutex_of(key) = LOCK_KEY.match(key.to_s)&.then { "[#{it[:label]}]-mutex" }
+
+        # @param key [String]
+        # @return [Record, nil] the lock at `key`, with the text read from it as
+        #   its {Record#source}; nil for anything else or a key gone since the scan
+        def record_at(key)
+          found = LOCK_KEY.match(key) || LEGACY_KEY.match(key)
+          return nil unless found
+
+          text = client.get(key)
+          Record.parse(text, key: key)&.with(id: found[:id], source: text)
+        end
+
         # @param bytes [Integer, nil]
         # @return [String]
         def self.format_bytes(bytes)
@@ -115,22 +144,62 @@ module Agent
                  .sort_by { |lock| [lock.record.scope, lock.record.created_at.to_s] }
         end
 
+        # Every lock in this Redis that `identity` holds (its own and its
+        # sub-agents', never its parent's: see Record#held_by?), in every
+        # repository and under every key format this gem has written. A lock
+        # an older version wrote lacks the newer fields, and is still matched
+        # by its holder, which every version has recorded.
+        #
+        # @param identity [Identity]
+        # @return [Array<Record>] each carrying the key it was read from
+        def held_by(identity)
+          SCANS.flat_map { |pattern| client.scan_each(match: pattern).to_a }.uniq.sort
+               .filter_map { |key| record_at(key) }
+               .select { |record| record.held_by?(identity) }
+        end
+
+        # The repository and the key format a lock read from Redis was
+        # stored under, for grouping what `release-all` released.
+        #
+        # @param record [Record] read with its key
+        # @return [Array(String, String)] e.g. `["kigster/agent-lock", "v5"]`
+        def self.origin(record)
+          found = LOCK_KEY.match(record.key.to_s)
+          return [found[:slug], found[:version]] if found
+
+          [record.repo || record.tree || "unknown", LEGACY_VERSION]
+        end
+
         # @return [Integer] keys an older gem wrote under {LEGACY_PREFIX}, which
-        #   this version neither reads nor reaps
+        #   this version neither lists nor reaps; `release-all` clears its own
         def legacy_count = client.scan_each(match: "#{LEGACY_PREFIX}*").to_a.uniq.size
+
+        # A lock past its limit is "lapsed", whatever its holder is doing.
+        # `show` never sweeps, and the key of a lock that froze files outlives
+        # it by Ttl::ENFORCED_GRACE so a sweep can still thaw them; listed
+        # by its holder alone, it looked held for up to a day after the next
+        # `check` would have answered free.
+        #
+        # @param record [Record]
+        # @return [String] "lapsed", or what {.holder} answers
+        def self.alive(record) = record.lapsed?(Ttl::DEFAULT) ? "lapsed" : holder(record)
 
         # Whether the holder can be checked from this machine, and the answer.
         #
-        # A pid on another host cannot be asked. Reporting it alive is how a
-        # dead process on a build box used to look occupied forever.
+        # A pid in another process table cannot be asked. Reporting it alive
+        # is how a dead process on a build box used to look occupied forever.
         #
         # @param record [Record]
         # @return [String] "yes", "no", or "unknown"
-        def self.alive(record)
-          here = record.host.nil? || record.host == Socket.gethostname
-          return "unknown" unless here && record.pid
+        def self.holder(record)
+          return "no" if record.node == :rebooted && record.pid
+          return "unknown" unless record.node == :same_boot && record.pid
 
-          record.alive? ? "yes" : "no"
+          case ProcessInfo.alive?(record.pid, started_at: record.started_at, started: record.started)
+          when true then "yes"
+          when false then "no"
+          else "unknown"
+          end
         end
 
         private

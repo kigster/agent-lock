@@ -135,6 +135,57 @@ module Agent
             end
           end
 
+          # @param record [Record]
+          # @return [String] `on branch B (host H)`
+          def branch_and_host(record)
+            "on branch #{printable(record.branch || "(detached)")} (host #{printable(record.host || "unknown")})"
+          end
+
+          # Several branches hold a lock on the path, and the command will not
+          # pick one: each is listed with the command that picks it, the one
+          # that was asked. A lock taken on a detached HEAD has no branch to
+          # name, and is picked from the checkout that took it. When that
+          # checkout is not here (removed, or on another machine) no command
+          # picks it, and it is left to lapse at its limit, which is said.
+          #
+          # @param records [Array<Record>]
+          # @param scope [String] as typed
+          # @param verb [String] `break` or `release`, what was asked
+          # @return [void]
+          def report_ambiguous(records, scope, verb)
+            warn_("AMBIGUOUS: #{printable(scope)} is locked on #{records.size} branches; nothing to #{verb} " \
+                  "until you name one")
+            records.each do |record|
+              warn_("  #{scope_of(record)}  by #{holder_of(record)}  #{branch_and_host(record)}")
+              warn_("    #{picker(record, verb)}")
+            end
+          end
+
+          # @param record [Record]
+          # @param verb [String]
+          # @return [String] the command that picks `record` out of several: by
+          #   its branch, or for a detached HEAD from the checkout it was taken
+          #   in; or, when that checkout is not here, when the lock lapses
+          def picker(record, verb)
+            command = "#{program} #{verb} #{shell(record.scope)}"
+            return "#{command} --branch #{shell(record.branch)}" if record.branch
+            return "#{command} --dir #{shell(record.tree)}" if here?(record)
+
+            "no command picks it here: taken on a detached HEAD in #{printable(record.tree)}, " \
+              "which is not on this machine; it lapses at #{lapses_at(record)}"
+          end
+
+          # A checkout at the same path on another machine is not the one that
+          # took the lock, and `--dir` there would not find it.
+          #
+          # @param record [Record]
+          # @return [Boolean] the checkout that took it is on this machine, and still there
+          def here?(record) = record.taken_in?([record.tree]) && File.directory?(record.tree.to_s)
+
+          # @param record [Record]
+          # @return [String] ISO 8601, UTC, or `its time limit` without a readable timestamp
+          def lapses_at(record) = record.expires_at(Ttl::DEFAULT)&.utc&.iso8601 || "its time limit"
+
           # The two ways out of an interrupted lock, spelled out rather than
           # left to be looked up, since each throws away something different.
           #
@@ -175,7 +226,8 @@ module Agent
           # @return [Hash]
           def as_json(record, stale_minutes)
             Record::FIELDS.to_h { |field| [field, record.public_send(field)] }
-                          .merge(intent: record.intent, stale: record.stale?(stale_minutes))
+                          .merge(intent: record.intent, stale: record.stale?(stale_minutes),
+                                 expires_at: record.expires_at(Ttl::DEFAULT)&.utc&.iso8601)
           end
         end
       end

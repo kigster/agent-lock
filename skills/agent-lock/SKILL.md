@@ -3,7 +3,7 @@ name: agent-lock
 description: Use when several agents or sub-agents write in one checkout or worktree, before creating or editing files there, when launching sub-agents that will also may write files, or when `alock` or `agent-lock` answers REFUSED, HELD, STALE or INTERRUPTED WORK. Use when a software factory is in use that spans more than one server, where the same repo maybe checked out in different locations.
 license: MIT
 metadata:
-  version: "4.0.0"
+  version: "5.0.0"
   author: Konstantin Gredeskoul
 allowed-tools: "Bash(alock *) Bash(git:*) Bash(gh:*) Read Write"
 compatibility: Requires Ruby 4.0 and later
@@ -76,6 +76,10 @@ A dispatcher (OpenLanes, or any harness) may start you with `AGENT_ID`, `AGENT_P
 - **Your sub-agents inherit all three**, so an unnamed one signs as you. Give each its own name and nothing else: `AGENT_ID=<sub-agent-name> alock ...`. Do not make yourself their parent: nobody may claim inside a grandparent's lock, so they would be refused everywhere in the dispatcher's area. Named this way they are your siblings, so release, or never claim, what you hand to one, and their locks are not released by your `release-all`.
 - **Never set `AGENT_PARENT_ID` to nothing.** Empty means "no parent", and you are then refused inside the dispatcher's claim.
 
+## Every lock expires
+
+A lock lives **4 hours after you last touched it** (unless `--ttl`, `AGENT_LOCK_TTL_SECONDS` or `agent_lock.ttl` in `.openlanes.yml` says otherwise), whether or not your process is still running. Acquiring the scope again, `alock note` and `alock renew` each start the clock over. Working on one scope for hours: run `alock renew` (all your locks) or write a `note` well inside the limit, or the scope is free for the next agent while you are still writing. `--ttl 0` or "forever" is refused.
+
 ## Recipe
 
 The orchestrator runs `alock` bare, which makes it the parent, and gives each sub-agent a distinct name and the checkout:
@@ -91,8 +95,10 @@ A sub-agent, under the name it was given. Given none, it uses its own task plus 
 cd ~/src/shop && AGENT_ID=shipping-rates-7f3a alock whoami                          
 cd ~/src/shop && AGENT_ID=shipping-rates-7f3a alock acquire "src/shipping/**/*.py" "rate tables"
 cd ~/src/shop && AGENT_ID=shipping-rates-7f3a alock note "src/shipping/**/*.py" "rates done, specs red"
-# yours and your sub-agents', never your parent's
-cd ~/src/shop && AGENT_ID=shipping-rates-7f3a alock release-all                     
+# still at it hours later: start the clock over
+cd ~/src/shop && AGENT_ID=shipping-rates-7f3a alock renew
+# yours and your sub-agents', never your parent's; on Redis in every repository
+cd ~/src/shop && AGENT_ID=shipping-rates-7f3a alock release-all
 ```
 
 Write only inside what you claimed, and claim the narrowest scope that covers it. A directory means everything under it; `**` is rarely right. 
@@ -108,6 +114,7 @@ Make sure to quote globs.
 | `REFUSED: ... your parent's whole claim` | 1    | Claim something narrower inside it                                                  |
 | `HELD ... STALE`                         | 1    | The holder is alive but quiet. Ask, or announce, then `alock break`                   |
 | `INTERRUPTED WORK`                       | 1    | `alock resume` takes it over with its notes; `alock break` discards it                  |
+| `AMBIGUOUS: ... locked on N branches`    | 1    | Several branches hold the path. Run the command the hint prints: `alock release <scope> --branch <name>` for your own, `alock break ...` after announcing it |
 | `ERROR: alock: ...`                      | 2    | The command could not run: empty scope, a path outside the tree, a store mismatch, a Redis that did not answer |
 | `HINT: run 'alock ...'` under an error   | 2    | The command that gets past it. `switch-backend` moves every agent in the checkout: ask the human first |
 
@@ -121,4 +128,6 @@ Make sure to quote globs.
 | Running `alock` from wherever the shell started                       | The lock lands in another repository                         |
 | Writing after a refusal                                             | The collision the lock existed to prevent                    |
 
-Needs `agent-lock` newer than 0.1.0 (`alock version`); the store flags, `AGENT_LOCK_REDIS_URL` and an empty `AGENT_PARENT_ID` meaning "no parent" need 4.0.0. Run `alock <command> --help` for flags.
+`release-all` on Redis releases your locks (and your sub-agents') in every repository on that Redis, under every key format any version wrote; `-n` previews. On the file store it covers this repository only.
+
+Needs `agent-lock` 5.0.0 or later (`alock version`) for the time limit, `renew` and `release-all` across repositories; the store flags, `AGENT_LOCK_REDIS_URL` and an empty `AGENT_PARENT_ID` meaning "no parent" need 4.0.0. Run `alock <command> --help` for flags.

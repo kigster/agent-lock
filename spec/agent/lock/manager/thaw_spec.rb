@@ -125,7 +125,7 @@ RSpec.describe Agent::Lock::Manager::Thaw, type: :checkout do
     def long_ago = "2000-01-01T00:00:00Z"
 
     it "thaws nothing here when it is reaped" do
-      plant(host: "another-machine", created_at: long_ago)
+      plant(**another_node, created_at: long_ago)
 
       aggregate_failures do
         expect(luke.reap.map(&:agent_id)).to eq(["agent-gone"])
@@ -133,14 +133,18 @@ RSpec.describe Agent::Lock::Manager::Thaw, type: :checkout do
       end
     end
 
-    it "keeps the list in the orphan, for the machine that can thaw them" do
-      plant(host: "another-machine", created_at: long_ago).then do |record|
+    # Another node's holder cannot be asked, so its lock is never orphaned
+    # here: past its time limit it goes, notes and all, as its Redis key
+    # would, and its frozen paths name files on that machine, not these.
+    it "drops it past its time limit, notes and all, thawing nothing here" do
+      plant(**another_node, created_at: long_ago).then do |record|
         luke.store.update(record.note("halfway").with(updated_at: long_ago))
       end
 
-      orphan = luke.list.record
-
-      expect([orphan.status, orphan.frozen_paths]).to eq([Agent::Lock::Record::ORPHANED, frozen])
+      aggregate_failures do
+        expect(luke.list.records).to be_empty
+        expect(freeze).not_to have_received(:run)
+      end
     end
   end
 
@@ -160,7 +164,7 @@ RSpec.describe Agent::Lock::Manager::Thaw, type: :checkout do
     end
 
     it "leaves this checkout's files alone when the resumed lock goes back" do
-      plant(status: Agent::Lock::Record::ORPHANED, host: "another-machine")
+      plant(status: Agent::Lock::Record::ORPHANED, **another_node)
       luke.resume("workflow/**")
 
       luke.release("workflow/**")

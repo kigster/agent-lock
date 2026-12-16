@@ -32,16 +32,27 @@ module Agent
                                               "--locking-strategy redis (env: AGENT_LOCK_REDIS_URL)"
           end
 
+          # The `--ttl` flag, for the commands that take or renew a lock.
+          #
+          # @return [void]
+          def self.ttl_option
+            option :ttl, type: :string,
+                         desc: "How long the lock lives after your last touch: seconds, or 90m, 4h " \
+                               "(env: #{Ttl::ENV_NAME}; default #{Ttl.human(Ttl::DEFAULT)})"
+          end
+
           private
 
-          # @param options [Hash] `:dir`, `:locking_strategy`, `:redis_url`
+          # @param options [Hash] `:dir`, `:locking_strategy`, `:redis_url`, and `:ttl`
+          #   on the commands that take or renew a lock
           # @return [Manager] bound to the tree that contains `--dir`, and to
           #   the store the flags name, when they name one
           # @raise [Dry::CLI::Error] for a strategy that is not one, or an empty URL
           # @raise [Store::Mismatch] for a Redis URL beside the file store
+          # @raise [Error] for a `--dir` that does not exist, or a `--ttl` that is not a duration
           def manager(options)
             tree = Tree.for(options[:dir] || ".")
-            Manager.new(tree: tree, store: Store.for(tree, **store_options(options)))
+            Manager.new(tree: tree, store: Store.for(tree, **store_options(options)), ttl: options[:ttl])
           end
 
           # @param options [Hash]

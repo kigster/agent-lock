@@ -3,6 +3,7 @@
 require_relative "process_info"
 require_relative "scope"
 require_relative "tree"
+require_relative "ttl"
 
 require "yaml"
 require "time"
@@ -29,7 +30,7 @@ module Agent
       # The front-matter keys, in the order they are written. Each one is
       # also a reader on the record.
       FIELDS = %i[id agent_id parent_agent_id scope tree repo branch worktree pid started started_at host
-                  created_at updated_at status frozen_paths].freeze
+                  machine boot_session created_at updated_at ttl status frozen_paths].freeze
 
       # The status of a live claim.
       ACTIVE = "active"
@@ -40,6 +41,10 @@ module Agent
 
       # What fences the YAML front matter off from the body.
       SEPARATOR = "---"
+
+      # Seconds by which two machines sharing a store may disagree about the
+      # time, allowed before one reaps a lock the other wrote. See {#lapsed?}.
+      CLOCK_SKEW = 30
 
       # The heading `note` appends under.
       NOTES_HEADING = "## Progress"
@@ -83,11 +88,21 @@ module Agent
       #   @return [String, nil] that process's start time, ISO 8601 and UTC, so a recycled pid
       #     is not mistaken for it
       # @!attribute [r] host
-      #   @return [String, nil] the machine the holder runs on
+      #   @return [String, nil] the name of the machine the holder runs on, for people to read;
+      #     cloned machines share one, so nothing is decided by it
+      # @!attribute [r] machine
+      #   @return [String, nil] that machine, the same across reboots, see Platform::Posix#machine
+      # @!attribute [r] boot_session
+      #   @return [String, nil] the process table its pid can be asked in, see
+      #     Platform::Posix#boot_session
       # @!attribute [r] created_at
       #   @return [String] ISO 8601, UTC
       # @!attribute [r] updated_at
-      #   @return [String, nil] ISO 8601, UTC, the last note or resume
+      #   @return [String, nil] ISO 8601, UTC, the holder's last touch: a note, a renew, a
+      #     second acquire of the same scope, or a resume
+      # @!attribute [r] ttl
+      #   @return [Integer, nil] seconds the lock lives after its last touch; nil in a lock an
+      #     older gem wrote, which lives as long as the reader's own limit, see {Ttl}
       # @!attribute [r] status
       #   @return [String] {ACTIVE} or {ORPHANED}
       # @!attribute [r] frozen_paths
@@ -100,19 +115,31 @@ module Agent
       # @return [String, nil] the file it was read from; nil outside the file store
       attr_reader :path
 
+      # @return [String, nil] the Redis key it was read from; nil outside the Redis store
+      attr_reader :key
+
+      # @return [String, nil] the text this was parsed from, as its file or
+      #   Redis key held it, so a delete can be made conditional on it
+      #   (`delete_if_unchanged` on either store); nil for a record built
+      #   here, and for any changed copy of one read
+      attr_reader :source
+
       class << self
         # @param scope [Scope]
         # @param tree [Tree]
         # @param identity [Identity]
         # @param intent [String]
+        # @param ttl [Integer] seconds it lives after its last touch, see {Ttl}
         # @return [Record]
-        def build(scope:, tree:, identity:, intent:)
+        def build(scope:, tree:, identity:, intent:, ttl: Ttl::DEFAULT)
           evidence = identity.evidence
           new(
             id: id_for(tree, scope), agent_id: identity.id, parent_agent_id: identity.parent_id,
             scope: scope.to_s, tree: tree.root, repo: tree.repo, branch: tree.branch, worktree: tree.worktree?,
             pid: evidence[:pid], started_at: evidence[:started_at], host: evidence[:host],
-            created_at: Time.now.utc.iso8601, status: ACTIVE, frozen_paths: [], intent: escape_heading(intent)
+            machine: evidence[:machine], boot_session: evidence[:boot_session],
+            created_at: Time.now.utc.iso8601, ttl: ttl, status: ACTIVE, frozen_paths: [],
+            intent: escape_heading(intent)
           )
         end
 
@@ -152,15 +179,20 @@ module Agent
           nil
         end
 
+        # A lock any version of this gem wrote: one that predates a field
+        # reads it as nil, and is still matched by its holder.
+        #
         # @param text [String] a lock document, from a file or from Redis
         # @param path [String, nil] the file it was read from, for the file store
+        # @param key [String, nil] the Redis key it was read from, for the Redis store
         # @return [Record, nil]
-        def parse(text, path: nil)
+        def parse(text, path: nil, key: nil)
           _, front, body = text.to_s.split(/^#{SEPARATOR}\s*$/, 3)
           data = YAML.safe_load(front.to_s, permitted_classes: [], aliases: false)
           return nil unless data.is_a?(Hash)
 
-          new(**data.transform_keys(&:to_sym).slice(*FIELDS), intent: body.to_s.strip, path: path)
+          fields = data.transform_keys(&:to_sym).slice(*FIELDS)
+          new(**fields, intent: body.to_s.strip, path: path, key: key, source: text)
         rescue Psych::Exception, ArgumentError
           nil
         end
@@ -168,21 +200,37 @@ module Agent
 
       # @param intent [String] the body: what the holder is doing, plus its notes
       # @param path [String, nil] the file it was read from, for the file store
+      # @param key [String, nil] the Redis key it was read from, for the Redis store
+      # @param source [String, nil] the text `key` held when it was read
       # @param fields [Hash{Symbol => Object}] any of {FIELDS}
-      def initialize(intent: "", path: nil, **fields)
+      def initialize(intent: "", path: nil, key: nil, source: nil, **fields)
         FIELDS.each { |field| instance_variable_set(:"@#{field}", fields[field]) }
         @frozen_paths = Array(@frozen_paths)
+        @ttl = Integer(@ttl, exception: false) unless @ttl.nil?
         @intent = intent.to_s
         @path = path
+        @key = key
+        @source = source
       end
 
+      # A copy no longer reads as the text it came from, so it carries no
+      # {#source} unless one is given.
+      #
       # @param intent [String] the body, unchanged unless given
+      # @param key [String, nil] the Redis key, unchanged unless given
+      # @param source [String, nil] the text `key` held when it was read
       # @param changes [Hash] fields to replace
       # @return [Record] a copy, since a record on disk is not edited in place
-      def with(intent: self.intent, **changes)
+      def with(intent: self.intent, key: self.key, source: nil, **changes)
         fields = FIELDS.to_h { |field| [field, public_send(field)] }
-        self.class.new(**fields, **changes, intent: intent, path: path)
+        self.class.new(**fields, **changes, intent: intent, path: path, key: key, source: source)
       end
+
+      # This lock, touched by its holder now: its clock starts over.
+      #
+      # @param ttl [Integer] seconds it lives from now
+      # @return [Record]
+      def touched(ttl:) = with(updated_at: Time.now.utc.iso8601, ttl: ttl)
 
       # @return [String] the file's whole content
       def to_markdown
@@ -197,14 +245,17 @@ module Agent
       # @param tree [Tree]
       # @param scope [Scope]
       # @param identity [Identity]
+      # @param ttl [Integer] seconds the resumed claim lives after its last touch
       # @return [Record]
-      def resumed(tree:, scope:, identity:)
+      def resumed(tree:, scope:, identity:, ttl:)
         evidence = identity.evidence
         with(
           id: self.class.id_for(tree, scope), scope: scope.to_s, tree: tree.root, repo: tree.repo,
           branch: tree.branch, worktree: tree.worktree?, status: ACTIVE, updated_at: Time.now.utc.iso8601,
+          ttl: ttl, key: nil,
           agent_id: identity.id, parent_agent_id: identity.parent_id,
-          pid: evidence[:pid], started: nil, started_at: evidence[:started_at], host: evidence[:host]
+          pid: evidence[:pid], started: nil, started_at: evidence[:started_at], host: evidence[:host],
+          machine: evidence[:machine], boot_session: evidence[:boot_session]
         )
       end
 
@@ -294,28 +345,112 @@ module Agent
       # @return [Boolean]
       def blocks?(identity) = !(mine?(identity) || ancestor_of?(identity))
 
-      # @return [Boolean] the holder's process is still running, on this host
-      def alive?
-        return true unless verifiable?
+      # Whether this session signed the lock itself: not a sub-agent of it,
+      # not its parent. Only those are what `renew` touches, so a parent's
+      # heartbeat cannot keep a stuck child's lock alive.
+      #
+      # @param identity [Identity]
+      # @return [Boolean]
+      def signed_by?(identity) = mine?(identity)
 
-        ProcessInfo.alive?(pid, started_at: started_at, started: started)
+      # @return [Boolean] the holder's process is still running, or nobody
+      #   here can tell: only a holder in this process table can be asked
+      def alive? = !gone?
+
+      # Whether the holder provably no longer runs. Two things prove it: its
+      # pid, asked in the same process table, is dead or now belongs to a
+      # process that started at another time; or the machine its pid ran on
+      # has rebooted since, which is this machine with a new boot session.
+      # A lock with no pid (a `session_name:` session) is tied to no process
+      # and survives a reboot: only its time limit ends it.
+      # Anything else, a node identity this machine cannot read, a lock an
+      # older gem wrote without one, another machine, is not proof, and
+      # leaves the lock to its time limit.
+      #
+      # @param platform [Platform::Posix, Platform::Unknown]
+      # @return [Boolean]
+      def gone?(platform = Platform.current)
+        case node(platform)
+        when :rebooted then !pid.nil?
+        when :same_boot then !pid.nil? && ProcessInfo.alive?(pid, started_at:, started:) == false
+        else false
+        end
+      end
+
+      # Where the holder ran, seen from here.
+      #
+      # @param platform [Platform::Posix, Platform::Unknown]
+      # @return [Symbol] :same_boot when its pid can be asked in this process
+      #   table, :rebooted when this machine has booted again since, or
+      #   :other, which also covers any value missing on either side
+      def node(platform = Platform.current)
+        here_boot = platform.boot_session
+        return :same_boot if present?(boot_session) && boot_session == here_boot
+
+        here_machine = platform.machine
+        if present?(machine) && machine == here_machine && present?(boot_session) && present?(here_boot)
+          return :rebooted
+        end
+
+        :other
       end
 
       # Whether the claim is void, so reaping it takes nothing from anybody.
       #
-      # On this host the holder can be asked, and its answer is the only one
-      # that counts: a live holder's lock is never expired, however old. Age
-      # used to count here too, measured from `created_at`, so a session two
-      # hours into a refactor lost its lock mid-edit and the next agent walked
-      # straight in. A holder on another host cannot be asked, so time is all
-      # there is, measured from its last write so that notes act as a
-      # heartbeat. The same goes for a holder that named no process: a
-      # session known by name (`session_name:`) outlives any one process,
-      # so a restart of its host must not void its locks.
+      # Every lock has a time limit, its {#ttl}, counted from the holder's
+      # last touch rather than from when it was taken: acquiring the scope
+      # again, `note` and `renew` each start the clock over. A session
+      # hours into a refactor keeps its lock by touching it; one that went
+      # quiet past the limit loses it, on any host, live process or not. A
+      # holder that never exits (a daemon running every agent session)
+      # used to keep its locks forever, because only "is the pid alive"
+      # counted on its own host.
       #
-      # @param minutes [Integer] how long an unverifiable lock is trusted
+      # A holder that provably no longer runs ends its claim early, see
+      # {#gone?}. A live one never extends it. An orphan has no holder left
+      # to ask: only its limit counts, from the moment it was orphaned.
+      #
+      # @param fallback [Integer] the limit, in seconds, of a lock an older
+      #   gem wrote without one
       # @return [Boolean]
-      def expired?(minutes) = verifiable? ? !alive? : untouched_for?(minutes)
+      def expired?(fallback) = lapsed?(fallback) || (active? && gone?)
+
+      # Whether the holder has not touched the lock for its whole limit.
+      #
+      # Every lock is given {CLOCK_SKEW} on top. Its timestamp is the clock
+      # of whichever machine last touched it, which is not always the
+      # machine it names: the same session can renew it from another node.
+      # A reader whose clock runs ahead of that one's would otherwise reap a
+      # live lock early. A Redis key needs no such margin, since its TTL is a
+      # duration the server counts on its own clock.
+      #
+      # @param fallback [Integer] seconds, for a lock that states no {#ttl}
+      # @return [Boolean]
+      def lapsed?(fallback) = untouched_for?(lifetime(fallback) + CLOCK_SKEW)
+
+      # @param fallback [Integer] seconds, for a lock that states no {#ttl}
+      # @return [Integer] seconds the lock lives after its last touch
+      def lifetime(fallback) = ttl || fallback
+
+      # @param fallback [Integer] seconds, for a lock that states no {#ttl}
+      # @return [Time, nil] when it lapses unless touched; nil without a readable timestamp
+      def expires_at(fallback)
+        touched = touched_at
+        touched && (touched + lifetime(fallback))
+      end
+
+      # What a Redis key holding this lock should expire in, so the key
+      # disappears on its own when the lock lapses, whether or not anybody
+      # runs `alock` again.
+      #
+      # @param fallback [Integer] seconds, for a lock that states no {#ttl}
+      # @return [Integer] whole seconds, at least 1
+      def seconds_left(fallback)
+        expiry = expires_at(fallback)
+        return lifetime(fallback) if expiry.nil?
+
+        [(expiry - Time.now.utc).ceil, 1].max
+      end
 
       # A claim still standing, whose holder has not touched it in longer than
       # anybody should need. Reported, never acted on: the holder may be alive
@@ -323,7 +458,7 @@ module Agent
       #
       # @param minutes [Integer]
       # @return [Boolean]
-      def stale?(minutes) = active? && untouched_for?(minutes)
+      def stale?(minutes) = active? && untouched_for?(minutes * 60)
 
       # @return [String] one line, for a listing
       def summary
@@ -349,24 +484,39 @@ module Agent
       # @return [Boolean]
       def descendant_of?(identity) = !parent_agent_id.nil? && parent_agent_id == identity.id
 
-      # @return [Boolean] true too when the record names no host
-      def same_host? = host.nil? || host == Socket.gethostname
+      # Whether the lock was taken on this machine, so the paths it names
+      # are files here. The machine id decides when both sides have one; a
+      # lock an older gem wrote has only the host name to go by.
+      #
+      # @return [Boolean]
+      def same_host?
+        here = Platform.current.machine
+        return machine == here if present?(machine) && present?(here)
 
-      # @return [Boolean] whether there is a process on this host to ask
-      def verifiable? = same_host? && !pid.nil?
+        host == Socket.gethostname
+      end
+
+      # @param value [String, nil]
+      # @return [Boolean]
+      def present?(value) = !value.to_s.strip.empty?
 
       # A lock with no readable timestamp is left alone rather than guessed
-      # at: reaping on a parse error would delete live claims.
+      # at: reaping on a parse error would delete live claims. In Redis its
+      # key still expires, see {#seconds_left}.
       #
-      # @param minutes [Integer]
+      # @param seconds [Integer]
       # @return [Boolean]
-      def untouched_for?(minutes)
-        touched = updated_at || created_at
-        return false if touched.nil?
+      def untouched_for?(seconds)
+        touched = touched_at
+        !touched.nil? && Time.now.utc - touched > seconds
+      end
 
-        Time.now.utc - Time.parse(touched) > minutes * 60
+      # @return [Time, nil] the holder's last touch, or nil when unreadable
+      def touched_at
+        stamp = updated_at || created_at
+        stamp && Time.parse(stamp.to_s)
       rescue ArgumentError
-        false
+        nil
       end
     end
   end

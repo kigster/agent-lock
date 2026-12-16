@@ -34,7 +34,9 @@ module Agent
     # - `dir:` [String] a directory inside the checkout (default: the current one)
     # - `agent_id:` [String] who holds the lock
     # - `parent_id:` [String, false] that holder's parent session; `false` for none
-    # - `stale_minutes:` [Integer] when an unverifiable lock counts as stale
+    # - `stale_minutes:` [Integer] when a quiet lock is reported stale
+    # - `ttl:` [String, Integer] the time limit of the locks the call takes
+    #   or renews, `4h` or seconds; see {Ttl}
     # - `session_name:` [String] the session's name, tied to no process
     #
     # The checkout's backend marker binds a facade just as it binds `alock`:
@@ -96,17 +98,20 @@ module Agent
       #   names itself is otherwise the child of whatever started it, and
       #   is not blocked by that session's locks
       # @option defaults [Integer] :stale_minutes nil reads `AGENT_LOCK_STALE_MINUTES`
+      # @option defaults [String, Integer] :ttl the time limit of every lock taken or
+      #   renewed, `4h` or seconds; nil resolves it as `alock` does, see {Ttl.resolve}
       # @option defaults [Symbol] :holder `:process` (default) ties a lock's
       #   liveness to this Ruby process, so locks left by a crashed host are
       #   reaped; `:session` ties it to the first non-shell ancestor, as `alock` does
       # @option defaults [String] :session_name the session's name, such as a
       #   plan id, in place of `CLAUDE_SESSION_ID` and the fingerprint, and
       #   in place of `holder:`. Its locks are tied to no process: they
-      #   survive a restart and lapse when untouched for `stale_minutes`
+      #   survive a restart and lapse when untouched for their time limit
       # @raise [RedisUnavailableError] when no strategy but `redis` is left and it does not answer
       # @raise [ArgumentError] when `strategies` is empty or names an unknown
       #   backend, `holder` is not `:process` or `:session` or is given
-      #   beside `session_name`, or a default is not one of those five
+      #   beside `session_name`, or a default is not one of those six
+      # @raise [Error] when `ttl` is not a duration of at least {Ttl::MINIMUM}
       # @raise [LoadError] when `async` is true and concurrent-ruby is not installed
       def initialize(strategies: DEFAULT_STRATEGIES, redis_url: nil, async: false, **defaults)
         @backend = Backend.new(strategies:, redis_url: Facade.redis_url(redis_url))
@@ -149,7 +154,7 @@ module Agent
       # @param enforce [Boolean] also freeze the matched files (macOS only)
       # @param allow_wide [Boolean] let `enforce` freeze more than {Freeze::LIMIT} files
       # @param session [Hash] `dir:`, `agent_id:`, `parent_id:`, `stale_minutes:`,
-      #   `session_name:`
+      #   `ttl:`, `session_name:`
       # @yieldparam result [Manager::Result] `:acquired`, or `:already_mine`
       # @return [Manager::Result] without a block: `:acquired`, or `:already_mine`
       # @return [Object] with a block: the block's value
@@ -167,20 +172,26 @@ module Agent
         within(scope, session) { yield result }
       end
 
-      # `alock release`.
+      # `alock release`. When this branch has no lock of yours on the path,
+      # your one lock on it on another branch of the repository is released
+      # instead.
       #
       # @param scope [String]
+      # @param branch [String, nil] release your lock taken on this branch
       # @param session [Hash] `dir:`, `agent_id:`, `parent_id:`, `stale_minutes:`,
-      #   `session_name:`
+      #   `ttl:`, `session_name:`
       # @return [Manager::Result] `:released`, or `:not_found` when nothing is locked there
-      # @raise [Refused] when another agent holds it
-      def release(scope, **session) = Refusal.check!(@session.manager(**session).release(scope), scope:)
+      # @raise [Refused] when another agent holds it, or when your locks on the
+      #   path on several branches leave `branch` to name one
+      def release(scope, branch: nil, **session)
+        Refusal.check!(@session.manager(**session).release(scope, branch:), scope:)
+      end
 
       # `alock check`: may I write here?
       #
       # @param scope [String]
       # @param session [Hash] `dir:`, `agent_id:`, `parent_id:`, `stale_minutes:`,
-      #   `session_name:`
+      #   `ttl:`, `session_name:`
       # @return [Manager::Result] `:free`, or `:mine`
       # @raise [Refused] when another agent holds an overlapping scope
       def check(scope, **session) = Refusal.check!(@session.manager(**session).check(scope), scope:)
@@ -188,39 +199,58 @@ module Agent
       # `alock list`.
       #
       # @param session [Hash] `dir:`, `agent_id:`, `parent_id:`, `stale_minutes:`,
-      #   `session_name:`
+      #   `ttl:`, `session_name:`
       # @return [Manager::Result] every lock in this facade's store
       def list(**session) = @session.manager(**session).list
 
       # `alock mine`.
       #
       # @param session [Hash] `dir:`, `agent_id:`, `parent_id:`, `stale_minutes:`,
-      #   `session_name:`
+      #   `ttl:`, `session_name:`
       # @return [Manager::Result] locks held by this identity and its sub-agents
       def mine(**session) = @session.manager(**session).mine
 
-      # `alock release-all`.
+      # `alock release-all`. On Redis, every lock of this holder and its
+      # sub-agents in that Redis, in every repository and under every key
+      # format; on the file store, this repository's.
       #
+      # @param dry_run [Boolean] release nothing, and return what would go
       # @param session [Hash] `dir:`, `agent_id:`, `parent_id:`, `stale_minutes:`,
-      #   `session_name:`
-      # @return [Manager::Result] what was released
-      def release_all(**session) = @session.manager(**session).release_all
+      #   `ttl:`, `session_name:`
+      # @return [Manager::Result] what was released, or would have been
+      def release_all(dry_run: false, **session) = @session.manager(**session).release_all(dry_run:)
 
-      # `alock break`: drop somebody else's lock. Announce it first. Never
-      # raises a refusal: breaking a free scope returns `:not_found`.
+      # `alock break`: drop somebody else's lock. Announce it first. When
+      # this branch has no lock on the path, the one lock on it on another
+      # branch of the repository is broken instead.
       #
       # @param scope [String]
+      # @param branch [String, nil] break the lock taken on this branch
       # @param session [Hash] `dir:`, `agent_id:`, `parent_id:`, `stale_minutes:`,
-      #   `session_name:`
+      #   `ttl:`, `session_name:`
       # @return [Manager::Result] `:broken`, or `:not_found`
-      def break_lock(scope, **session) = @session.manager(**session).break_lock(scope)
+      # @raise [Refused] when several branches hold a lock on the path and `branch` names none of them
+      def break_lock(scope, branch: nil, **session)
+        Refusal.check!(@session.manager(**session).break_lock(scope, branch:), scope:)
+      end
+
+      # `alock renew`: start the clock of this holder's locks over.
+      #
+      # @param scope [String, nil] one lock; nil renews every lock this holder signed here
+      # @param session [Hash] `dir:`, `agent_id:`, `parent_id:`, `stale_minutes:`,
+      #   `ttl:`, `session_name:`
+      # @return [Manager::Result] `:renewed`, with the locks as written
+      # @raise [Refused] when nothing is locked there, another agent holds it, or it is interrupted work
+      def renew(scope = nil, **session)
+        Refusal.check!(@session.manager(**session).renew(scope), scope:, also: %i[not_found])
+      end
 
       # `alock note`: leave a note on a lock you hold.
       #
       # @param scope [String]
       # @param text [String]
       # @param session [Hash] `dir:`, `agent_id:`, `parent_id:`, `stale_minutes:`,
-      #   `session_name:`
+      #   `ttl:`, `session_name:`
       # @return [Manager::Result] `:noted`
       # @raise [Refused] when nothing is locked there, or another agent holds it
       def note(scope, text, **session)
@@ -231,7 +261,7 @@ module Agent
       #
       # @param scope [String]
       # @param session [Hash] `dir:`, `agent_id:`, `parent_id:`, `stale_minutes:`,
-      #   `session_name:`
+      #   `ttl:`, `session_name:`
       # @return [Manager::Result] `:resumed`, or `:not_found` when there is nothing to resume
       # @raise [Refused] when another agent holds an overlapping scope, or the
       #   interrupted work could not be moved onto this scope

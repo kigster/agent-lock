@@ -115,6 +115,7 @@ require_relative "cli/commands/mine"
 require_relative "cli/commands/release_all"
 require_relative "cli/commands/break"
 require_relative "cli/commands/note"
+require_relative "cli/commands/renew"
 require_relative "cli/commands/resume"
 require_relative "cli/commands/switch_backend"
 require_relative "cli/commands/whoami"
@@ -140,6 +141,7 @@ module Agent
         "release-all" => [Commands::ReleaseAll, []],
         "break" => [Commands::Break, []],
         "note" => [Commands::Note, []],
+        "renew" => [Commands::Renew, []],
         "resume" => [Commands::Resume, []],
         "switch-backend" => [Commands::SwitchBackend, []],
         "whoami" => [Commands::Whoami, []],

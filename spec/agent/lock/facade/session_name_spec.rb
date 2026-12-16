@@ -45,10 +45,11 @@ RSpec.describe Agent::Lock::Facade::Session, type: :checkout do
       end
     end
 
-    it "lapses once untouched for the stale window" do
+    it "lapses once untouched for its time limit" do
       plan.acquire("workflow/**", dir: checkout)
+      travel(Agent::Lock::Ttl::DEFAULT + Agent::Lock::Record::CLOCK_SKEW + 1)
 
-      expect(rey.check("workflow/**", dir: checkout, stale_minutes: -1).status).to eq(:free)
+      expect(rey.check("workflow/**", dir: checkout).status).to eq(:free)
     end
 
     it "is taken per call as well" do
@@ -79,13 +80,17 @@ RSpec.describe Agent::Lock::Facade::Session, type: :checkout do
       expect([identity.id, identity.evidence[:pid]]).to eq(["plan-004.00", nil])
     end
 
-    it "becomes interrupted work, for its own holder too, when it lapses with notes in it" do
+    # Redis drops a lapsed key, notes and all, whether or not anybody runs
+    # `alock`; the file store does the same, so the two stores agree.
+    it "is gone, notes and all, when it lapses with notes in it" do
       plan.acquire("workflow/**", dir: checkout)
       plan.note("workflow/**", "halfway", dir: checkout)
-      rey.list(dir: checkout, stale_minutes: -1)
+      travel(Agent::Lock::Ttl::DEFAULT + Agent::Lock::Record::CLOCK_SKEW + 1)
 
-      expect { plan.acquire("workflow/**", dir: checkout) }.to raise_error(Agent::Lock::Refused, /INTERRUPTED/)
-      expect(plan.resume("workflow/**", dir: checkout).record.intent).to include("halfway")
+      aggregate_failures do
+        expect(rey.list(dir: checkout).records).to be_empty
+        expect(plan.acquire("workflow/**", dir: checkout).status).to eq(:acquired)
+      end
     end
 
     context "with the Redis store" do

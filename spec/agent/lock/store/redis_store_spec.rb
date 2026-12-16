@@ -132,11 +132,43 @@ RSpec.describe Agent::Lock::Store::RedisStore, type: :checkout do
     end
   end
 
+  describe "#delete_if_unchanged" do
+    # @return [Agent::Lock::Record] the lock as `release-all` reads it: key and text
+    def scanned = Agent::Lock::Store::RedisIndex.new(redis).held_by(identity).first
+
+    before { store.create(record) }
+
+    it "deletes a lock that still reads as it was read" do
+      expect([store.delete_if_unchanged(scanned), store.find(scope)]).to eq([true, nil])
+    end
+
+    it "leaves a lock rewritten since it was read" do
+      read = scanned
+      store.update(record.note("renewed"))
+
+      expect([store.delete_if_unchanged(read), store.find(scope).intent]).to match([false, /renewed/])
+    end
+
+    it "answers false for a lock gone since it was read" do
+      read = scanned
+      store.delete(record)
+
+      expect(store.delete_if_unchanged(read)).to be(false)
+    end
+
+    it "deletes a record that carries no text to compare, as it stands" do
+      expect([store.delete_if_unchanged(record), store.find(scope)]).to eq([true, nil])
+    end
+  end
+
   it "replaces a lock in place when its notes change" do
     store.create(record)
-    store.update(record.note("halfway"))
 
-    expect(store.find(scope).intent).to include("halfway")
+    expect([store.update(record.note("halfway")), store.find(scope).intent]).to match([true, /halfway/])
+  end
+
+  it "does not bring back a lock that is gone" do
+    expect([store.update(record), store.find(scope)]).to eq([false, nil])
   end
 
   describe "chosen deliberately, never guessed" do

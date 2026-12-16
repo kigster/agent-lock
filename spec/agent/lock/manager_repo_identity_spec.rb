@@ -144,7 +144,7 @@ RSpec.describe Agent::Lock::Manager, type: :checkout do
     Agent::Lock::Record.build(
       scope: Agent::Lock::Scope.parse("lib/**", tree: planted_tree), tree: planted_tree,
       identity: Agent::Lock::Identity.new(env: { "AGENT_ID" => "agent-elsewhere" }), intent: "elsewhere"
-    ).with(id: "lib-elsewhere", host: "another-machine", **changes)
+    ).with(id: "lib-elsewhere", **another_node, **changes)
   end
 
   # @param manager [Agent::Lock::Manager]
@@ -409,7 +409,7 @@ RSpec.describe Agent::Lock::Manager, type: :checkout do
       planted = Agent::Lock::Record.build(
         scope: Agent::Lock::Scope.parse("lib/**", tree: Agent::Lock::Tree.for(one)), tree: Agent::Lock::Tree.for(one),
         identity: Agent::Lock::Identity.new(env: { "AGENT_ID" => "agent-gone" }), intent: "elsewhere"
-      ).with(host: "another-machine", frozen_paths: ["lib/a.rb"], created_at: "2000-01-01T00:00:00Z")
+      ).with(**another_node, frozen_paths: ["lib/a.rb"], created_at: "2000-01-01T00:00:00Z")
       mine.store.create(planted)
 
       reaped = mine.reap
@@ -473,6 +473,47 @@ RSpec.describe Agent::Lock::Manager, type: :checkout do
         expect(main.mutex_key).to eq(feature.mutex_key)
         expect(feature.all.map(&:agent_id)).to eq(["agent-one"])
         expect(feature.find(scope)).to be_nil
+      end
+    end
+  end
+
+  # An absolute AGENT_LOCK_DIR can be shared by repositories that have
+  # nothing to do with each other. Each one's verbs stay inside its own.
+  context "with two repositories sharing one AGENT_LOCK_DIR" do
+    let(:gadgets) { checkout_at(File.join(base, "gadgets"), origin: "git@github.com:example/gadgets.git") }
+
+    before { manager_in(gadgets, "builder").acquire("lib/a.rb") }
+
+    it "does not break the other repository's lock on the same path" do
+      aggregate_failures do
+        expect(manager_in(one, "breaker").break_lock("lib/a.rb").status).to eq(:not_found)
+        expect(manager_in(gadgets, "builder").list.records.map(&:scope)).to eq(["lib/a.rb"])
+      end
+    end
+
+    # The repository a lock names can change under it: here origin is added
+    # after the lock was taken, so the name went from a root commit to a URL.
+    it "still renews and gives back a lock taken in this checkout before its origin was set" do
+      bare = checkout_at(File.join(base, "bare"), origin: nil)
+      manager_in(bare, "builder").acquire("lib/a.rb")
+      git(bare, "remote", "add", "origin", "git@github.com:example/bare.git")
+      later = manager_in(bare, "builder")
+
+      aggregate_failures do
+        expect(later.renew.records.map(&:scope)).to eq(["lib/a.rb"])
+        expect(later.release_all.records.map(&:scope)).to eq(["lib/a.rb"])
+      end
+    end
+
+    it "releases, renews and gives back only this repository's locks" do
+      widgets = manager_in(one, "builder")
+      widgets.acquire("lib/b.rb")
+
+      aggregate_failures do
+        expect(widgets.renew.records.map(&:repo)).to eq(["github.com/example/widgets"])
+        expect(widgets.release("lib/a.rb").status).to eq(:not_found)
+        expect(widgets.release_all.records.map(&:scope)).to eq(["lib/b.rb"])
+        expect(manager_in(gadgets, "builder").list.records.map(&:scope)).to eq(["lib/a.rb"])
       end
     end
   end

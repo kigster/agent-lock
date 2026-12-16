@@ -2,6 +2,7 @@
 
 require_relative "../error"
 require_relative "../record"
+require_relative "../ttl"
 
 require "redis"
 require "digest"
@@ -19,10 +20,11 @@ module Agent
       # pleasant, which is that you can `cat` a lock, so the value stored is the
       # same markdown document either way.
       #
-      # The TTL is opt-in: AGENT_LOCK_TTL_SECONDS defaults to 0, and by default
-      # nothing expires. When it is set, {#create} starts it and nothing pushes
-      # it back: {#update} writes with `keepttl`, so a `note` counts as a touch
-      # for the stale window and still leaves the expiry where it was.
+      # Every key expires when its lock does: {#create} and {#update} set the
+      # key's TTL to what is left of the lock's own limit (see Record#ttl and
+      # {Ttl}), so a touch that starts the lock's clock over pushes the key's
+      # expiry back with it, and a lock nobody touches disappears from Redis
+      # even if no `alock` process ever runs again.
       #
       # Picked with AGENT_LOCK_BACKEND=redis, or by default when one answers on
       # REDIS_URL, or failing that on the local default. See Store's moduledoc
@@ -46,6 +48,7 @@ module Agent
 
         # Compare-and-delete: release the mutex only while it still holds our
         # token, so a process whose lease ran out cannot free somebody else's.
+        # {#delete_if_unchanged} runs the same script against a lock's text.
         RELEASE = <<~LUA
           if redis.call("GET", KEYS[1]) == ARGV[1] then
             return redis.call("DEL", KEYS[1])
@@ -123,17 +126,19 @@ module Agent
         # Not re-entrant. A nested call waits on its own mutex until the lease
         # frees it, and the outer call then finds it gone and raises.
         #
+        # @param key [String] the mutex: this repository's unless another's
+        #   is named, see {#mutex_for}
         # @yield the critical section
         # @return [Object] whatever the block returns
         # @raise [Error] when the mutex stayed held for longer than the timeout,
         #   or the block outlived its lease and ran unprotected for a while
-        def synchronize
+        def synchronize(key = mutex_key)
           token = SecureRandom.hex(16)
-          wait_for(token)
+          wait_for(token, key)
           begin
             outcome = yield
           ensure
-            released = release(token)
+            released = release(token, key)
           end
           raise Error, LEASE_LOST unless released
 
@@ -149,6 +154,17 @@ module Agent
         # @return [String]
         def mutex_key = "#{label}-mutex"
 
+        # The mutex of the repository a lock read from this Redis belongs to,
+        # when that is another repository: `release-all` deletes and thaws
+        # under it, so that repository's own verbs (an `acquire --enforce` of
+        # the same files, say) cannot land between the delete and the thaw.
+        #
+        # @param record [Record] read with its key
+        # @return [String, nil] nil for this repository's own locks, which the
+        #   caller's mutex covers, and for a key format with no mutex this
+        #   version knows
+        def mutex_for(record) = RedisIndex.mutex_of(record.key).then { it unless it == mutex_key }
+
         # @param scope [Scope]
         # @return [Record, nil]
         def find(scope) = parse(client.get(key_for(Record.id_for(tree, scope))), nil)
@@ -160,18 +176,52 @@ module Agent
         # @return [Boolean]
         # rubocop:disable-next Naming/PredicateMethod
         def create(record)
-          args = { nx: true }
-          args[:ex] = ttl_seconds if ttl_seconds.positive?
-          !!client.set(key_for(record.id, record.lock_key), record.to_markdown, **args)
+          !!client.set(key_for(record.id, record.lock_key), record.to_markdown, nx: true, ex: expiry(record))
         end
 
+        # Rewrites a lock that is still there, and never brings one back. A key
+        # that expired on the server, or was deleted by a `break` or by another
+        # repository's `release-all`, between the read and this write stays
+        # gone: `XX` writes only over an existing key.
+        #
         # @param record [Record]
-        # @return [void]
-        def update(record) = client.set(key_for(record.id, record.lock_key), record.to_markdown, keepttl: true)
+        # @return [Boolean] false when the key was gone, and nothing was written
+        # rubocop:disable-next Naming/PredicateMethod
+        def update(record)
+          !!client.set(key_for(record.id, record.lock_key), record.to_markdown, ex: expiry(record), xx: true)
+        end
 
+        # By the key the record was read from when it was read from Redis,
+        # which for a lock another version of this gem wrote, or another
+        # repository's, is the only key that names it.
+        #
         # @param record [Record]
         # @return [void]
-        def delete(record) = client.del(key_for(record.id, record.lock_key))
+        def delete(record) = client.del(record.key || key_for(record.id, record.lock_key))
+
+        # Deletes the lock only while its key still holds the text it was read
+        # with. `release-all` reads every repository in this Redis while
+        # holding only its own repository's mutex, so another repository's
+        # lock may be renewed, broken or retaken between the scan and the
+        # delete. A plain DEL would take whatever stood there by then.
+        #
+        # @param record [Record] read with its key and {Record#source}; one
+        #   without a source is deleted as it stands
+        # @return [Boolean] false when the key changed or went away since the read
+        # rubocop:disable-next Naming/PredicateMethod
+        def delete_if_unchanged(record)
+          return delete(record).positive? if record.source.nil?
+
+          client.eval(RELEASE, keys: [record.key || key_for(record.id, record.lock_key)], argv: [record.source]) == 1
+        end
+
+        # Every lock in this Redis the identity holds, in every repository
+        # and under every key format this gem has written: see
+        # {RedisIndex#held_by}. What `release-all` releases.
+        #
+        # @param identity [Identity]
+        # @return [Array<Record>] each with the key it was read from
+        def held_anywhere(identity) = RedisIndex.new(client).held_by(identity)
 
         # The branch the id was taken on decides the key, not the branch this
         # checkout is on now. A session that switched branches after claiming
@@ -234,17 +284,18 @@ module Agent
         #
         # @param token [String] what the key is set to, so release can tell
         #   this holder's mutex from the next one's
+        # @param key [String] the mutex
         # @return [void]
         # @raise [Error] once the timeout has passed
-        def wait_for(token)
+        def wait_for(token, key)
           timeout = mutex_timeout
           deadline = Process.clock_gettime(Process::CLOCK_MONOTONIC) + timeout
           delay = 0.005
-          until client.set(mutex_key, token, nx: true, px: MUTEX_LEASE_MS)
+          until client.set(key, token, nx: true, px: MUTEX_LEASE_MS)
             if Process.clock_gettime(Process::CLOCK_MONOTONIC) >= deadline
               raise Error, format("timed out after %<timeout>gs waiting for %<key>s in %<url>s, " \
                                   "which another process claiming a lock is holding",
-                                  timeout:, key: mutex_key, url: self.class.safe(url))
+                                  timeout:, key:, url: self.class.safe(url))
             end
 
             sleep(delay * rand(0.5..1.0))
@@ -257,9 +308,10 @@ module Agent
         # then let a third process in beside the second.
         #
         # @param token [String]
+        # @param key [String] the mutex
         # @return [Boolean] false when the mutex was no longer this holder's
         # rubocop:disable-next Naming/PredicateMethod
-        def release(token) = client.eval(RELEASE, keys: [mutex_key], argv: [token]) == 1
+        def release(token, key) = client.eval(RELEASE, keys: [key], argv: [token]) == 1
 
         # @return [Float] seconds to wait for the mutex before giving up
         # @raise [Error] when AGENT_LOCK_MUTEX_TIMEOUT is not a finite,
@@ -275,8 +327,16 @@ module Agent
           timeout
         end
 
-        # @return [Integer] AGENT_LOCK_TTL_SECONDS; 0 means no expiry
-        def ttl_seconds = Integer(ENV.fetch("AGENT_LOCK_TTL_SECONDS", 0))
+        # A lock that froze files (`--enforce`) keeps its key Ttl::ENFORCED_GRACE
+        # past its limit. The record is the only list of what to thaw: had
+        # the key expired with the lock, no `release`, `break` or reap could
+        # find it, and the files stayed immutable with the scope free. Past
+        # its limit the next sweep deletes it and thaws them, as for the
+        # file store.
+        #
+        # @param record [Record]
+        # @return [Integer] seconds until the key goes, at least 1
+        def expiry(record) = record.seconds_left(Ttl::DEFAULT) + (record.frozen_paths.empty? ? 0 : Ttl::ENFORCED_GRACE)
 
         # @param text [String, nil] the stored lock document
         # @param key [String, nil] its Redis key, whose last segment is the id
@@ -284,8 +344,8 @@ module Agent
         def parse(text, key)
           return nil if text.nil?
 
-          record = Record.parse(text)
-          record && key ? record.with(id: key.split(":").last) : record
+          record = Record.parse(text, key: key)
+          record && key ? record.with(id: key.split(":").last, source: text) : record
         end
 
         class << self

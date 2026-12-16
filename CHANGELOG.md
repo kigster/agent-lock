@@ -2,8 +2,43 @@
 
 ## [Unreleased]
 
+## [5.0.0] - 2026-12-15
+
+Every lock now expires: four hours after its holder last touched it, on every machine and in both stores, and a Redis key expires with its lock. A holder is judged by the node it ran on, not by its host name, and a platform the gem cannot read leaves every lock to that time limit instead of reaping it. `break` and `release` reach a lock on another branch, and `release-all` gives back everything a session holds in a Redis. Read "Upgrading from 4.0.0" first.
+
+### Upgrading from 4.0.0
+
+- **Locks expire four hours after the last touch** ([#83], [#84]). A live holder no longer keeps its lock forever. Acquiring the scope again, `alock note` and the new `alock renew` each start the clock over, so a session that works on one scope for longer than the limit must `alock renew` (or write a `note`) every so often. `--ttl`, `AGENT_LOCK_TTL_SECONDS` or `agent_lock.ttl` in `.openlanes.yml` set another limit.
+- **"Forever" is refused** ([#83]). `AGENT_LOCK_TTL_SECONDS=0`, which used to mean "no expiry", is an error, as is `none` or anything under the 60-second minimum. Remove it from the environment to get the default.
+- **Locks do not carry over between 4.x and 5.0 hosts on one Redis** ([#83]). The key prefix names the major version, so a 4.0.0 host and a 5.0.0 host sharing a Redis do not see each other's locks. Upgrade them together. `alock release-all` on 5.0.0 releases what the same session took under 4.0.0 and older.
+- **`release-all` reaches every repository on a Redis store** ([#86]), and every key format any version of this gem wrote. A session that runs it from one checkout gives back its locks in every other repository on that Redis too. `-n` previews. It scans before it takes any mutex, then deletes and thaws each lock under the mutex of the repository it belongs to, and only while its key or file still holds what the scan read; one renewed, broken or retaken in between is left alone and counted on STDERR.
+- **Records gain `ttl`, `machine` and `boot_session`** ([#83], [#88]). A lock written by 4.x has none of them: it lives four hours after its last touch, or as long as the reader's own limit when that is longer (never shorter, so one session's `--ttl 1m` cannot reap other holders' 4.x locks), and its holder is never judged dead from here, only by time. `--json` output gains those three fields and `expires_at`.
+- **A lapsed lock is deleted, notes and all** ([#83]), as Redis deletes its key. Only a holder that provably died inside its limit leaves interrupted work behind, and that orphan lives one more limit from the moment it was orphaned.
+- **A lock lapses 30 seconds after its limit** ([#83]), not on the dot: its timestamp is the clock of whichever machine last touched it (the same session can renew it from another node), and a reader whose clock runs ahead would otherwise reap a live lock early. A Redis key still expires on the server's own clock, at the limit.
+- **`Facade#break_lock` raises `Refused` on `:ambiguous`** ([#85]). It used to return every result. When several branches hold the path and `branch:` names none, it now raises, as `Facade#release` does; `:not_found` is still returned. `Facade#renew`, new here, raises on `:not_found` as well.
+- **`Identity::SHELLS` and `ProcessInfo.ps` are gone** ([#89]). The shell names are `Platform::Posix::SHELLS`, asked through `Platform.current.shell?(name)`; `ps` is private to `Platform::Posix`. Code that called either reads the process table through `Agent::Lock::Platform.current` now.
+- **`AGENT_LOCK_STALE_MINUTES` only decides when a quiet lock is tagged `STALE`** ([#83]). It no longer expires a lock held on another machine: the time limit does.
+
+### Added
+
+- `alock renew [SCOPE]` and `Facade#renew`: start the clock of your locks over, one scope or all of them ([#83]). A sub-agent's locks are its own to renew.
+- `--ttl DURATION` on `acquire`, `resume` and `renew`, and `ttl:` on the facade and every lock method: seconds, or a count with `s`, `m`, `h` or `d` (`90m`, `4h`) ([#83]). Settled in this order: the flag, `AGENT_LOCK_TTL_SECONDS`, `agent_lock.ttl` in the checkout's `.openlanes.yml`, then four hours.
+- `alock break --branch NAME` and `break_lock(branch:)`, `alock release --branch NAME` and `release(branch:)`: pick the lock when several branches hold the path ([#85]). The hint lists each with the command that was asked, and a lock taken on a detached HEAD with `--dir` and the checkout that took it, or, when that checkout is not on this machine, with the time it lapses.
+- `alock release-all -n` (`--dry-run`) and `release_all(dry_run: true)`: print what would be released, grouped by repository and key format ([#86]).
+- `Agent::Lock::Platform`: every question asked of the operating system (process name, parent, start time, the node identity, which names are shells) behind one interface, chosen once by platform: `Darwin` and `Linux` share `ps`, and any other platform gets `Unknown`, which can tell nothing ([#89]). A new platform is a new implementation.
+
+### Changed
+
+- **A Redis key expires with its lock** ([#83]): it carries what is left of the lock's limit as its own TTL, refreshed on every touch, so a lock disappears even if no `alock` process ever runs again. A lock that froze files (`--enforce`) keeps its key a day past its limit, so the next sweep in its checkout still finds the list of files and thaws them; the README names the `chflags` recovery for one lost without a thaw. A touch writes only over a lock that is still there, in both stores: one that expired or was broken between the read and the write stays gone, and `renew` or `note` on it answers not found.
+- **A holder is judged by its node, not its host name** ([#88]). A lock records `boot_session` (Linux: the boot id with the pid namespace, or nothing when the namespace cannot be read; macOS: `kern.bootsessionuuid`) and `machine` (Linux: `/etc/machine-id` with the pid namespace; macOS: `IOPlatformUUID`; either recorded only as a keyed SHA-256, never raw). The same boot session asks the pid; the same machine with another boot session means the holder rebooted away and its lock ends, unless it has no pid (a `session_name:` lock, which survives restarts); anything else, or a value missing on either side, leaves the lock to its time limit. `host` stays in the record for people to read. Neither value goes into the lock key.
+- **`break` reaches any lock `list` shows** ([#85]). When this branch has no lock on the path, it breaks the one lock on it on another branch of the repository, naming that branch and its host, and refuses with every match listed when there are several. `release` does the same for your own lock.
+
 ### Fixed
 
+- **`--dir` on a path that does not exist** prints `ERROR: alock: no such directory: <path>` and exits 2, on every command that takes it, instead of a raw `Errno::ENOENT` ([#87]).
+- **A machine with no `ps`, or a `ps` that rejects the options asked (BusyBox, on Alpine), no longer reaps every lock** ([#89]). A process question the platform cannot answer reads as "cannot tell", never as "the holder is gone".
+- **Two machines with one host name no longer reap each other's locks** ([#88]), and a record with no host no longer counts as this machine's.
+- **`acquire` finds interrupted work on the path typed in another case** ([#82]), on this branch, and answers `INTERRUPTED WORK` naming it, instead of taking a second lock beside it.
 - **`release`, `break`, `note` and `resume` find a lock whose path became a directory, or stopped being one, after it was claimed** ([#79]). They answered that there was no such lock while `check` reported the path held. Claiming such a path again answers `ALREADY YOURS`, or `INTERRUPTED WORK`, instead of writing a second lock.
 
 ## [4.0.0] - 2026-11-29
@@ -214,8 +249,17 @@ First release.
 [#70]: https://github.com/kigster/agent-lock/issues/70
 [#76]: https://github.com/kigster/agent-lock/issues/76
 [#79]: https://github.com/kigster/agent-lock/issues/79
+[#82]: https://github.com/kigster/agent-lock/issues/82
+[#83]: https://github.com/kigster/agent-lock/issues/83
+[#84]: https://github.com/kigster/agent-lock/issues/84
+[#85]: https://github.com/kigster/agent-lock/issues/85
+[#86]: https://github.com/kigster/agent-lock/issues/86
+[#87]: https://github.com/kigster/agent-lock/issues/87
+[#88]: https://github.com/kigster/agent-lock/issues/88
+[#89]: https://github.com/kigster/agent-lock/issues/89
 [2.1.0]: https://github.com/kigster/agent-lock/compare/v2.0.1...v2.1.0
 [3.0.0]: https://github.com/kigster/agent-lock/compare/v2.1.0...v3.0.0
 [3.1.0]: https://github.com/kigster/agent-lock/compare/v3.0.0...v3.1.0
 [4.0.0]: https://github.com/kigster/agent-lock/compare/v3.1.0...v4.0.0
-[unreleased]: https://github.com/kigster/agent-lock/compare/v4.0.0...HEAD
+[5.0.0]: https://github.com/kigster/agent-lock/compare/v4.0.0...v5.0.0
+[unreleased]: https://github.com/kigster/agent-lock/compare/v5.0.0...HEAD

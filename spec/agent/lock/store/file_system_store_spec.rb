@@ -93,7 +93,93 @@ RSpec.describe Agent::Lock::Store::FileSystemStore, type: :checkout do
     end
   end
 
+  describe "#delete_if_unchanged" do
+    let(:scope) { Agent::Lock::Scope.parse("workflow/**", tree: tree) }
+    let(:record) do
+      identity = Agent::Lock::Identity.new(env: { "AGENT_ID" => "luke" })
+      Agent::Lock::Record.build(scope: scope, tree: tree, identity: identity, intent: "installer")
+    end
+
+    before { store.create(record) }
+
+    it "deletes a lock that still reads as it was read" do
+      expect([store.delete_if_unchanged(store.find(scope)), store.find(scope)]).to eq([true, nil])
+    end
+
+    it "leaves a lock rewritten since it was read" do
+      read = store.find(scope)
+      store.update(read.note("retaken"))
+
+      expect([store.delete_if_unchanged(read), store.find(scope).intent]).to match([false, /retaken/])
+    end
+
+    it "answers false for a lock gone since it was read" do
+      read = store.find(scope)
+      store.delete(read)
+
+      expect(store.delete_if_unchanged(read)).to be(false)
+    end
+
+    it "deletes a record that carries no text to compare, as it stands" do
+      expect([store.delete_if_unchanged(record), store.find(scope)]).to eq([true, nil])
+    end
+  end
+
   describe "#update" do
+    it "does not bring back a lock that is gone" do
+      scope = Agent::Lock::Scope.parse("workflow/**", tree: tree)
+      identity = Agent::Lock::Identity.new(env: { "AGENT_ID" => "luke-backend" })
+      record = Agent::Lock::Record.build(scope: scope, tree: tree, identity: identity, intent: "installer")
+
+      expect([store.update(record), store.find(scope)]).to eq([false, nil])
+    end
+
+    # A lapsed Redis key is gone, so a late write finds nothing to update. A
+    # lapsed file waits on disk for the next sweep, and `note` does not sweep.
+    context "with a lock past its own limit, not yet swept" do
+      let(:scope) { Agent::Lock::Scope.parse("workflow/**", tree: tree) }
+      let(:identity) { Agent::Lock::Identity.new(env: { "AGENT_ID" => "luke-backend" }) }
+      let(:taken) { Agent::Lock::Record.build(scope: scope, tree: tree, identity: identity, intent: "installer") }
+
+      before { store.create(taken) }
+
+      it "refuses a late note, and leaves the lock lapsed" do
+        travel(taken.ttl + Agent::Lock::Record::CLOCK_SKEW + 1)
+
+        expect([store.update(store.find(scope).note("late")), store.find(scope).to_markdown])
+          .to eq([false, taken.to_markdown])
+      end
+
+      it "refuses a late touch" do
+        travel(taken.ttl + Agent::Lock::Record::CLOCK_SKEW + 1)
+
+        expect(store.update(store.find(scope).touched(ttl: taken.ttl))).to be(false)
+      end
+
+      it "still takes a note inside the limit" do
+        travel(taken.ttl - 60)
+
+        expect([store.update(store.find(scope).note("halfway")), store.find(scope).intent])
+          .to match([true, /halfway/])
+      end
+
+      # Its updated_at is another machine's clock, which may run behind ours.
+      it "still takes a note on a lock from another machine within the clock skew" do
+        store.update(taken.with(**another_node))
+        travel(taken.ttl + Agent::Lock::Record::CLOCK_SKEW - 5)
+
+        expect(store.update(store.find(scope).note("just in time"))).to be(true)
+      end
+
+      it "leaves a lock that states no limit, as a 4.x gem wrote it, to the sweep" do
+        legacy = taken.with(ttl: nil)
+        store.update(legacy)
+        travel(Agent::Lock::Ttl::DEFAULT * 2)
+
+        expect(store.update(store.find(scope).note("late"))).to be(true)
+      end
+    end
+
     # A temp file named by pid alone is one file to every thread of a
     # process: the first rename takes it, and the rest raise Errno::ENOENT.
     # Manager rewrites only inside the mutex now, so nothing above the store

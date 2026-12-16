@@ -28,10 +28,6 @@ module Agent
     # human is typing in. Its pid and start time, hashed, are stable for as
     # long as that session lives and different for anybody else's.
     class Identity
-      # Process names skipped while walking up to the session's own process:
-      # every agent command runs in a fresh shell, so a shell is never the
-      # session itself.
-      SHELLS = %w[sh bash zsh ksh csh tcsh fish dash].freeze
       # How many ancestors the walk climbs before giving up, so a process
       # tree of nothing but shells cannot loop it forever.
       MAX_HOPS = 10
@@ -129,13 +125,18 @@ module Agent
       end
 
       # Evidence, not identity: enough to ask later whether the holder is still
-      # running. The pid alone is not enough, since pids are reused, and the
-      # host matters because a lock store can be on a shared or synced volume.
+      # running. The pid alone is not enough, since pids are reused. The node
+      # matters because a lock store can be shared by many machines: the
+      # boot session says which process table can be asked about the pid,
+      # and the machine tells a reboot from another node. The host name is
+      # for people to read; cloned machines share one.
       #
       # @return [Hash{Symbol => Object}]
       def evidence
         pid = @liveness_pid || (session_pid unless @session_name)
-        { pid: pid, started_at: ProcessInfo.started_at(pid), host: Socket.gethostname }
+        platform = Platform.current
+        { pid: pid, started_at: ProcessInfo.started_at(pid), host: Socket.gethostname,
+          machine: platform.machine, boot_session: platform.boot_session }
       end
 
       private
@@ -205,7 +206,7 @@ module Agent
           pid = ::Process.ppid
           MAX_HOPS.times do
             name = ProcessInfo.command(pid)
-            break unless name && SHELLS.include?(name.delete_prefix("-"))
+            break unless name && Platform.current.shell?(name)
 
             parent = ProcessInfo.parent_of(pid)
             break unless parent && parent > 1

@@ -61,8 +61,8 @@ module Agent
         #   nil, with the files thawed, when the claim is gone
         def settle(record, scope, frozen)
           found = @store.find(scope)
-          current = standing(record, found)
-          return current.with(frozen_paths: frozen).tap { |updated| @store.update(updated) } if current
+          updated = standing(record, found)&.with(frozen_paths: frozen)
+          return updated if updated && @store.update(updated)
 
           # Whoever took the scope in the meantime may have frozen the same
           # files under a lock of their own, and those stay frozen.

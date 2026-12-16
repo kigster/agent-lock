@@ -113,18 +113,70 @@ module Agent
         # process (a facade) used to share `<pid>.tmp`, and the first rename
         # left the others renaming a file that was gone.
         #
+        # Never brings back a lock that is gone, as RedisStore#update does not.
+        # Every write holds the mutex, so the file cannot go between this
+        # check and the rename.
+        #
+        # Nor one past its own limit. A lapsed Redis key is gone the moment
+        # it lapses, but a lapsed file stays on disk until the next sweep,
+        # and `note` does not sweep: a late note reset `updated_at` and
+        # revived a claim that every other session had been told was over.
+        # A lock that states no limit, one a 4.x gem wrote, is left to the
+        # sweep, which judges it by the reader's limit, see Ttl.unstated. Its
+        # own holder can therefore still touch it past that limit if no sweep
+        # ran first: accepted, for a lock that only exists during migration.
+        #
         # @param record [Record]
-        # @return [void]
+        # @return [Boolean] false when the lock was gone or had lapsed, and
+        #   nothing was written
+        # rubocop:disable-next Naming/PredicateMethod
         def update(record)
           path = record.path || path_for(record.id)
+          return false unless File.exist?(path) && !lapsed?(path)
+
           temp = "#{path}.#{Process.pid}.#{SecureRandom.hex(6)}.tmp"
           File.write(temp, record.to_markdown)
           File.rename(temp, path)
+          true
         end
 
         # @param record [Record]
         # @return [void]
         def delete(record) = FileUtils.rm_f(record.path || path_for(record.id))
+
+        # The file store holds one repository's locks, under its own mutex.
+        #
+        # @param _record [Record]
+        # @return [nil] always: the caller's mutex covers every lock here
+        def mutex_for(_record) = nil
+
+        # Deletes the lock only while its file still holds the text it was
+        # read with. `release-all` reads the store before it takes the mutex,
+        # so a lock can be broken and retaken under the same id in between.
+        # Call it holding the mutex: every write does, so nothing changes the
+        # file between the comparison and the delete.
+        #
+        # @param record [Record] read from its file, with {Record#source}; one
+        #   without a source is deleted as it stands
+        # @return [Boolean] false when the file changed or went away since the read
+        def delete_if_unchanged(record)
+          path = record.path || path_for(record.id)
+          return false unless record.source.nil? || File.read(path) == record.source
+
+          File.delete(path)
+          true
+        rescue Errno::ENOENT
+          false
+        end
+
+        # Every lock of this repository the identity holds, and nothing beyond
+        # it. The store usually lives inside one repository's `.git`, but an
+        # absolute `AGENT_LOCK_DIR` can be shared by several, and their locks
+        # are not this repository's to release: see Tree#repository_of?.
+        #
+        # @param identity [Identity]
+        # @return [Array<Record>]
+        def held_anywhere(identity) = all.select { |record| record.held_by?(identity) && tree.repository_of?(record) }
 
         # @param id [String]
         # @return [String]
@@ -136,6 +188,14 @@ module Agent
         def mutex_path = File.join(dir, MUTEX)
 
         private
+
+        # @param path [String] a lock file
+        # @return [Boolean] whether the lock in it has outlived the limit it
+        #   states; false for one that states none, or cannot be read
+        def lapsed?(path)
+          stored = Record.read(path)
+          !stored&.ttl.nil? && stored.lapsed?(stored.ttl)
+        end
 
         # Polls with a non-blocking flock rather than blocking on it, because
         # a blocking flock cannot be given up on: an agent stuck behind a

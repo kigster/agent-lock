@@ -327,6 +327,7 @@ RSpec.describe Agent::Lock::Manager, type: :checkout do
 
   describe "reaping" do
     let(:three_hours_ago) { (Time.now.utc - (3 * 3600)).iso8601 }
+    let(:five_hours_ago) { (Time.now.utc - (5 * 3600)).iso8601 }
 
     # The case that matters: a session killed mid-run leaves a lock nobody can
     # release, and the next agent has to be able to tell that from a lock whose
@@ -347,11 +348,11 @@ RSpec.describe Agent::Lock::Manager, type: :checkout do
       expect(luke.reap).to be_empty
     end
 
-    # A long refactor is not a crash. Reaping by age used to take the lock
-    # from under a session still working in there, and the next agent walked
-    # straight in. Age is reported instead, and breaking it stays a decision
+    # A long refactor is not a crash. Inside its time limit a live holder's
+    # lock is never reaped, however long ago it was taken; quiet for longer
+    # than the stale window it is reported, and breaking it stays a decision
     # somebody announces.
-    it "never reaps a live holder's lock, however old, but reports it stale" do
+    it "does not reap a live holder's lock inside its time limit, but reports it stale" do
       rey.acquire("workflow/**")
       rewrite(rey) { |record| record.with(created_at: three_hours_ago) }
 
@@ -362,21 +363,31 @@ RSpec.describe Agent::Lock::Manager, type: :checkout do
       end
     end
 
-    # A lock written on another machine, through a synced or shared store,
-    # has a holder nobody here can ask about. Time is all there is, measured
-    # from the last thing it wrote, so its notes keep it alive.
+    # A lock written on another machine, through a shared store, has a
+    # holder nobody here can ask about. Its time limit is all there is,
+    # measured from the last thing it wrote, so its notes keep it alive.
+    #
+    # The note goes in before the lock is back-dated: a note on a lock
+    # already past its limit is refused, as Redis refuses one on an expired
+    # key, so it cannot stand for a holder that kept writing all along.
     context "when the holder is on another host" do
-      before do
-        rey.acquire("workflow/**")
-        rewrite(rey) { |record| record.with(host: "elsewhere.example", created_at: three_hours_ago) }
+      before { rey.acquire("workflow/**") }
+
+      # Moves the lock to another machine, taken five hours ago. Its last
+      # note, if any, keeps its own time.
+      def back_date
+        rewrite(rey) { |record| record.with(**another_node("elsewhere.example"), created_at: five_hours_ago) }
       end
 
-      it "expires once nobody has touched it for longer than the window" do
+      it "expires once nobody has touched it for longer than its time limit" do
+        back_date
+
         expect(luke.reap.map(&:scope)).to eq(["workflow/**"])
       end
 
       it "does not expire while its holder keeps writing notes" do
         rey.note("workflow/**", "still going")
+        back_date
 
         aggregate_failures do
           expect(luke.reap).to be_empty
@@ -595,5 +606,18 @@ RSpec.describe "surviving a restart", type: :checkout do
     luke.acquire("workflow/**")
 
     expect(manager_for("rey-frontend").note("workflow/**", "sneaking in").status).to eq(:refused)
+  end
+
+  # On Redis every read of the store is a SCAN and a GET per lock, inside a
+  # mutex whose lease is not renewed. The sweep reads it once; the conflicts
+  # and the interrupted work share a second read.
+  it "reads the whole store twice for an acquire that succeeds" do
+    manager = manager_for("luke-backend")
+    allow(manager.store).to receive(:all).and_call_original
+
+    aggregate_failures do
+      expect(manager.acquire("workflow/**").status).to eq(:acquired)
+      expect(manager.store).to have_received(:all).twice
+    end
   end
 end

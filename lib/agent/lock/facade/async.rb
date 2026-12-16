@@ -27,7 +27,7 @@ module Agent
       class Async
         # The facade methods offered asynchronously: the ones that touch a
         # store. `version`, `skills_path` and the like answer at once.
-        METHODS = %i[acquire release check list mine release_all break_lock note resume whoami].freeze
+        METHODS = %i[acquire release check list mine release_all break_lock note renew resume whoami].freeze
 
         # concurrent-ruby is not a dependency of this gem. Only an `async:`
         # facade needs it, so only an `async:` facade asks for it.

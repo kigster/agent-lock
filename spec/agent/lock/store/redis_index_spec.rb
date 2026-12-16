@@ -112,13 +112,32 @@ RSpec.describe Agent::Lock::Store::RedisIndex, type: :checkout do
     planted = plant(checkout, "git@github.com:kigster/laser-cutter.git", "lib/**", "luke")
     store = Agent::Lock::Store::RedisStore.new(planted, client: redis)
     record = store.all.first
-    store.update(record.with(host: "elsewhere"))
+    store.update(record.with(**another_node("elsewhere")))
     dead = store.all.first
 
     gone = record.with(host: Socket.gethostname, pid: 2**22, started: "no-such-start")
 
     expect(described_class.alive(dead)).to eq("unknown")
     expect(described_class.alive(gone)).to eq("no")
+  end
+
+  it "says no for a pid on this machine before a reboot, and unknown for a lock with no pid" do
+    planted = plant(checkout, "git@github.com:kigster/laser-cutter.git", "lib/**", "luke")
+    record = Agent::Lock::Store::RedisStore.new(planted, client: redis).all.first.with(boot_session: "an-earlier-boot")
+
+    expect([record, record.with(pid: nil)].map { described_class.alive(it) }).to eq(%w[no unknown])
+  end
+
+  # A lock that froze files keeps its key a day past its limit, so a sweep
+  # can still thaw them. `show` does not sweep, and must not call it held.
+  it "says lapsed for a lock past its limit whose key is still there" do
+    planted = plant(checkout, "git@github.com:kigster/laser-cutter.git", "lib/**", "luke")
+    store = Agent::Lock::Store::RedisStore.new(planted, client: redis)
+    record = store.all.first
+    store.update(record.with(frozen_paths: ["lib/a.rb"]))
+    travel(record.ttl + Agent::Lock::Record::CLOCK_SKEW + 1)
+
+    expect(index.locks("kigster/laser-cutter").map { described_class.alive(it.record) }).to eq(["lapsed"])
   end
 
   it "is what the facade returns" do

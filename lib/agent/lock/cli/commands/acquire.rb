@@ -17,16 +17,18 @@ module Agent
                            desc: "Also freeze the matched files with chflags uchg (macOS only)"
           option :allow_wide, type: :boolean, default: false,
                               desc: "Let --enforce freeze more than #{Freeze::LIMIT} files"
+          ttl_option
 
           example [
             "'lib/billing/**' 'rewriting the invoices'",
             "lib/billing/tax.rb 'fixing the rounding'",
-            "'config/credentials/**' 'keys must not move' --enforce"
+            "'config/credentials/**' 'keys must not move' --enforce",
+            "'db/**' 'long migration' --ttl 8h"
           ]
 
           # @param scope [String] as typed: a path, a directory or a glob
           # @param intent [String, nil] what the holder is about to do
-          # @param options [Hash] `:dir`, `:locking_strategy`, `:redis_url`, `:enforce`, `:allow_wide`
+          # @param options [Hash] `:dir`, `:locking_strategy`, `:redis_url`, `:enforce`, `:allow_wide`, `:ttl`
           # @return [Manager::Result]
           def call(scope:, intent: nil, **options)
             manager = manager(options)

@@ -2,6 +2,7 @@
 
 require "digest"
 require "socket"
+require_relative "error"
 require_relative "scope"
 
 module Agent
@@ -46,7 +47,10 @@ module Agent
       attr_reader :root
 
       # @param dir [String] anywhere inside the tree
+      # @raise [Error] when `dir` is not a directory that exists
       def initialize(dir = Dir.pwd)
+        raise Error, "no such directory: #{dir}" unless File.directory?(dir)
+
         @dir = File.realpath(dir)
         @root = git("rev-parse", "--show-toplevel") || @dir
         @root = File.realpath(@root)
@@ -78,6 +82,24 @@ module Agent
       #
       # @return [String]
       def repo = @repo ||= origin || root_commit || root
+
+      # Whether a lock belongs to this repository, on any branch, in any
+      # checkout. A file store at a shared absolute `AGENT_LOCK_DIR` holds
+      # several repositories' locks side by side, and `break` in one of them
+      # destroyed another's live lock on the same relative path.
+      #
+      # A lock taken in this very checkout, on this machine, is always this
+      # repository's, whatever it says its repository is: the name can change
+      # under it, as when `origin` is added after the lock was taken, and the
+      # caller's own lock was then skipped by `renew` and `release-all`. Any
+      # other record is matched by the repository it names, or, naming none,
+      # by the checkout it was taken in.
+      #
+      # @param record [Record]
+      # @return [Boolean]
+      def repository_of?(record)
+        record.local_to?(self) || (record.repo ? record.repo == repo : record.tree == root)
+      end
 
       # @return [String, nil] the origin remote as `host/owner/name`, nil when
       #   the checkout has no origin or is not in git

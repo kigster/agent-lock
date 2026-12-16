@@ -48,6 +48,62 @@ module Agent
           (prefer && found.find(&prefer)) || found.first
         end
 
+        # What `break` breaks: this branch's lock on the path, or else every
+        # lock on it on any branch, for the caller to refuse when there are
+        # several. A named branch skips straight to that branch's.
+        #
+        # @param scope [Scope]
+        # @param branch [String, nil]
+        # @return [Array<Record>]
+        def target(scope, branch: nil)
+          here = branch.nil? ? locate(scope) : nil
+          here ? [here] : anywhere(scope, branch:)
+        end
+
+        # The locks on the path on any branch of this repository, every one
+        # `list` shows: what `break` falls back to when this branch has none.
+        # A lock taken on another branch, in a worktree removed since, is
+        # listed and would otherwise answer NOT LOCKED to everything.
+        #
+        # @param scope [Scope]
+        # @param branch [String, nil] only the locks taken on this branch
+        # @return [Array<Record>]
+        def anywhere(scope, branch: nil)
+          wanted = scopes(scope)
+          store.all.select { |record| ours?(record) && wanted.any? { record.scope_object.same_as?(it) } }
+               .select { |record| branch.nil? || record.branch == branch }
+               .uniq { [it.id, it.lock_key] }
+        end
+
+        # The interrupted work on the path on this branch, whichever case its
+        # path was typed in, and under the scope's twin as well. This branch
+        # only: work interrupted on another branch is that branch's to resume.
+        #
+        # @param scope [Scope]
+        # @param stored [Array<Record>] the store, when the caller has read it already
+        # @return [Record, nil]
+        def orphan_on_branch(scope, stored = store.all)
+          scopes(scope).filter_map { |each| stored.find { it.id == Record.id_for(tree, each) } }.find(&:orphaned?) ||
+            stored.find do |record|
+              record.orphaned? && record.lock_key == tree.lock_key &&
+                scopes(scope).any? { record.scope_object.same_as?(it) }
+            end
+        end
+
+        # @param record [Record]
+        # @return [Boolean] whether it belongs to this repository, see Tree#repository_of?
+        def ours?(record) = tree.repository_of?(record)
+
+        # The interrupted work `resume` takes back. First the very orphan an
+        # `acquire` of the path reports, this branch's, in whatever case it
+        # was typed; only then one this checkout left on another branch. The
+        # two picked differently, so `resume` could adopt other notes than
+        # the ones `acquire` had just named.
+        #
+        # @param scope [Scope]
+        # @return [Record, nil] an orphan, or else whatever lock the path names, for the caller to refuse
+        def resumable(scope) = orphan_on_branch(scope) || locate(scope, prefer: :orphaned?.to_proc)
+
         # @param scope [Scope]
         # @return [Array<Record>] this branch's locks on the path: the scope's own, then its twin's
         def by_id(scope) = scopes(scope).filter_map { store.find(it) }
