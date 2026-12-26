@@ -174,7 +174,8 @@ class AllCores
     environment = ENV.keys.grep(/\A(BUNDLER?_|RBENV_|RUBYOPT\z|RUBYLIB\z)/).to_h { |name| [name, nil] }
     environment.update(gem_folders, "AGENT_ID" => @holder, "AGENT_PARENT_ID" => "")
     output = IO.popen([environment, *ALOCK, *, *STORE, { chdir: HOME, err: %i[child out], **OWN_GROUP }], &:read)
-    [output, $CHILD_STATUS.exitstatus || 2]
+    # Under LC_ALL=C, as cron has it, a holder's reason in UTF-8 would not match anything.
+    [output.force_encoding(Encoding::UTF_8).scrub, $CHILD_STATUS.exitstatus || 2]
   rescue SystemCallError => e
     [e.message, 2]
   end

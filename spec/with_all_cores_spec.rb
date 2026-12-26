@@ -28,7 +28,7 @@ RSpec.describe "exe/with-all-cores" do # rubocop:disable RSpec/DescribeClass
       if File.exist?("broken") then puts "no Redis"; exit 2 end
       if ARGV.first == "acquire" && left["refusals"].positive?
         spend["refusals"]
-        puts "store: redis", "REFUSED, do not write here", "HELD  all-cores  by someone"
+        puts "store: redis", "REFUSED, do not write here", "HELD  all-cores  by someone", *ENV.fetch("INTENT", nil)
         exit 1
       elsif ARGV.first == "acquire" && left["failures"].positive?
         spend["failures"]
@@ -102,6 +102,14 @@ RSpec.describe "exe/with-all-cores" do # rubocop:disable RSpec/DescribeClass
     output, = with_all_cores(RbConfig.ruby, "-e", "puts :ran")
     expect(output).to eq("with-all-cores: waiting for the lock.\nHELD  all-cores  by someone\nran\n")
     expect(verbs).to eq(%w[acquire acquire acquire acquire release])
+  end
+
+  it "waits for a holder whose reason is not ASCII, whatever the locale", :aggregate_failures do
+    answer(refusals: 1)
+    output, code = with_all_cores(RbConfig.ruby, "-e", "puts :ran",
+                                  env: { "LC_ALL" => "C", "INTENT" => "intent: café — suite" })
+    expect(code).to eq(0)
+    expect(output.dup.force_encoding(Encoding::UTF_8)).to match(/café — suite\nran\n\z/)
   end
 
   it "keeps waiting through a few failures once it has seen a holder" do
