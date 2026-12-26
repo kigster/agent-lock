@@ -7,8 +7,7 @@ require "tmpdir"
 
 # The script calls the `alock` beside it, so a copy of it runs next to a stand-in
 # that writes down each call and answers from the files `refusals`, `failures`
-# and `broken`. The copy waits fractions of a second where the script waits
-# minutes. No example touches the machine's real lock.
+# and `broken`. The copy asks again after a tenth of a second, not five. No example touches the machine's real lock.
 RSpec.describe "exe/with-all-cores" do # rubocop:disable RSpec/DescribeClass
   let(:fake) { File.realpath(Dir.mktmpdir("with-all-cores")) }
   let(:script) { File.join(fake, "with-all-cores") }
@@ -18,13 +17,12 @@ RSpec.describe "exe/with-all-cores" do # rubocop:disable RSpec/DescribeClass
   let(:source) { File.expand_path("../exe/with-all-cores", __dir__) }
 
   before do
-    hurried = File.read(source).sub("TTL / 3", "0.2").sub("RETRY_EVERY = 5", "RETRY_EVERY = 0.1")
-    File.write(script, hurried)
+    hurry("RETRY_EVERY = 5" => "RETRY_EVERY = 0.1")
     File.write(File.join(fake, "alock"), <<~'RUBY')
       require "json"
       Dir.chdir(ENV.fetch("FAKE"))
       seen = ENV.select { |name, _| name.match?(/\A(AGENT_(PARENT_)?ID|BUNDLE|RUBYOPT|RUBYLIB|RBENV)/) }
-      File.write("calls", JSON.dump("arguments" => ARGV, "env" => seen) + "\n", mode: "a")
+      File.write("calls", JSON.dump("arguments" => ARGV, "env" => seen, "gems" => ENV.to_h.slice("GEM_HOME", "GEM_PATH")) + "\n", mode: "a")
       left = ->(name) { File.exist?(name) ? File.read(name).to_i : 0 }
       spend = ->(name) { File.write(name, left[name] - 1) }
       if File.exist?("broken") then puts "no Redis"; exit 2 end
@@ -41,6 +39,13 @@ RSpec.describe "exe/with-all-cores" do # rubocop:disable RSpec/DescribeClass
   end
 
   after { FileUtils.remove_entry(fake) }
+
+  # Shortens a wait in the copy.
+  def hurry(change)
+    text = File.read(File.exist?(script) ? script : source)
+    change.each { |from, to| text.sub!(from, to) || raise("#{from} is not in the script") }
+    File.write(script, text)
+  end
 
   def answer(**files) = files.each { |name, value| File.write(File.join(fake, name.to_s), value.to_s) }
 
@@ -82,6 +87,13 @@ RSpec.describe "exe/with-all-cores" do # rubocop:disable RSpec/DescribeClass
     expect(calls.first["env"].keys).to match_array(%w[AGENT_ID AGENT_PARENT_ID])
   end
 
+  it "gives alock the gem folders from before `bundle exec` changed them" do
+    bundled = { "GEM_PATH" => "/project", "BUNDLER_ORIG_GEM_PATH" => "/mine",
+                "BUNDLER_ORIG_GEM_HOME" => "BUNDLER_ENVIRONMENT_PRESERVER_INTENTIONALLY_NIL" }
+    with_all_cores(RbConfig.ruby, "-e", "", env: bundled)
+    expect(calls.first["gems"]).to eq("GEM_PATH" => "/mine")
+  end
+
   it "waits for whoever holds the lock, and names them once", :aggregate_failures do
     answer(refusals: 3)
     output, = with_all_cores(RbConfig.ruby, "-e", "puts :ran")
@@ -104,6 +116,7 @@ RSpec.describe "exe/with-all-cores" do # rubocop:disable RSpec/DescribeClass
   end
 
   it "renews the lock while the command runs, and warns once when it cannot", :aggregate_failures do
+    hurry("TTL / 3" => "0.2")
     output, = with_all_cores(RbConfig.ruby, "-e", <<~RUBY)
       sleep 1.5
       File.write(#{File.join(fake, "refusals").inspect}, "99")
@@ -164,7 +177,7 @@ RSpec.describe "exe/with-all-cores" do # rubocop:disable RSpec/DescribeClass
       Process.kill("INT", -pid)
       finish(pid)
       expect(File.read(File.join(fake, "seen"))).to eq("1")
-      expect(verbs.last).to eq("release")
+      expect(verbs).to eq(%w[acquire release])
     end
 
     it "sent to this process alone is passed on, then the lock is released", :aggregate_failures do
@@ -181,6 +194,7 @@ RSpec.describe "exe/with-all-cores" do # rubocop:disable RSpec/DescribeClass
       Process.kill("TERM", pid)
       expect(finish(pid).exitstatus).to eq(143)
       expect(File).not_to exist(File.join(fake, "started"))
+      expect(verbs.last).to eq("release")
     end
 
     it "the caller ignores, as nohup ignores HUP, does not end the command" do

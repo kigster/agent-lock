@@ -18,7 +18,7 @@
 # is freed for the next command that asks. When alock cannot answer, the command
 # runs unlocked, and says so: the lock saves time, and must never stop the work.
 
-require "open3"
+require "English"
 require "optparse"
 
 # Holds the lock around one command.
@@ -67,7 +67,7 @@ class AllCores
   def preview
     output, code = alock("check", SCOPE)
     puts output.lines.grep_v(/^store:/)
-    puts "alock cannot answer: the command would run without the lock" if code > 1
+    puts "alock cannot answer: the command would run without the lock" unless code.zero? || output.match?(/^HELD\b/)
     puts "would run: #{@command.join(" ")}"
     0
   end
@@ -172,11 +172,20 @@ class AllCores
   # with. No parent: `release-all` in the caller's session would free the lock.
   def alock(*)
     environment = ENV.keys.grep(/\A(BUNDLER?_|RBENV_|RUBYOPT\z|RUBYLIB\z)/).to_h { |name| [name, nil] }
-    environment.update("AGENT_ID" => @holder, "AGENT_PARENT_ID" => "")
-    output, status = Open3.capture2e(environment, *ALOCK, *, *STORE, chdir: HOME, **OWN_GROUP)
-    [output, status.exitstatus || 2]
+    environment.update(gem_folders, "AGENT_ID" => @holder, "AGENT_PARENT_ID" => "")
+    output = IO.popen([environment, *ALOCK, *, *STORE, { chdir: HOME, err: %i[child out], **OWN_GROUP }], &:read)
+    [output, $CHILD_STATUS.exitstatus || 2]
   rescue SystemCallError => e
     [e.message, 2]
+  end
+
+  # Under `bundle exec` these lead to the project's gems, and Bundler keeps what
+  # they were before, or a word that says they were not set.
+  def gem_folders
+    %w[GEM_HOME GEM_PATH].filter_map do |name|
+      before = ENV.fetch("BUNDLER_ORIG_#{name}", nil)
+      [name, before.end_with?("INTENTIONALLY_NIL") ? nil : before] if before
+    end.to_h
   end
 
   def now = Process.clock_gettime(Process::CLOCK_MONOTONIC)
