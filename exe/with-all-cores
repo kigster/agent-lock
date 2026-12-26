@@ -179,13 +179,18 @@ class AllCores
     [e.message, 2]
   end
 
-  # Under `bundle exec` these lead to the project's gems, and Bundler keeps what
-  # they were before, or a word that says they were not set.
+  # Where alock finds its gems: the caller's folders as they were before `bundle
+  # exec`, then the ones this process runs with, which may be a bundle's alone.
   def gem_folders
-    %w[GEM_HOME GEM_PATH].filter_map do |name|
-      before = ENV.fetch("BUNDLER_ORIG_#{name}", nil)
-      [name, before.end_with?("INTENTIONALLY_NIL") ? nil : before] if before
-    end.to_h
+    home, path = %w[GEM_HOME GEM_PATH].map { |name| before_bundler(name) }
+    folders = [home, *path&.split(File::PATH_SEPARATOR), *Gem.default_path, *Gem.path]
+    { "GEM_HOME" => home, "GEM_PATH" => folders.compact.uniq.join(File::PATH_SEPARATOR) }
+  end
+
+  # Bundler keeps what a variable was, or a word that says it was not set.
+  def before_bundler(name)
+    value = ENV.fetch("BUNDLER_ORIG_#{name}") { ENV.fetch(name, nil) }
+    value unless value&.end_with?("INTENTIONALLY_NIL")
   end
 
   def now = Process.clock_gettime(Process::CLOCK_MONOTONIC)

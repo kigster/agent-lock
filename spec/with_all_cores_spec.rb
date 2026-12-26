@@ -87,11 +87,13 @@ RSpec.describe "exe/with-all-cores" do # rubocop:disable RSpec/DescribeClass
     expect(calls.first["env"].keys).to match_array(%w[AGENT_ID AGENT_PARENT_ID])
   end
 
-  it "gives alock the gem folders from before `bundle exec` changed them" do
-    bundled = { "GEM_PATH" => "/project", "BUNDLER_ORIG_GEM_PATH" => "/mine",
+  it "gives alock the gem folders from before `bundle exec`, then its own", :aggregate_failures do
+    bundled = { "BUNDLER_ORIG_GEM_PATH" => "/mine",
                 "BUNDLER_ORIG_GEM_HOME" => "BUNDLER_ENVIRONMENT_PRESERVER_INTENTIONALLY_NIL" }
     with_all_cores(RbConfig.ruby, "-e", "", env: bundled)
-    expect(calls.first["gems"]).to eq("GEM_PATH" => "/mine")
+    gems = calls.first["gems"]
+    expect(gems).not_to have_key("GEM_HOME")
+    expect(gems["GEM_PATH"].split(File::PATH_SEPARATOR)).to start_with("/mine").and include(*Gem.path)
   end
 
   it "waits for whoever holds the lock, and names them once", :aggregate_failures do
