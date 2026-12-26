@@ -93,7 +93,7 @@ RSpec.describe "exe/with-all-cores" do # rubocop:disable RSpec/DescribeClass
     with_all_cores(RbConfig.ruby, "-e", "", env: bundled)
     gems = calls.first["gems"]
     expect(gems).not_to have_key("GEM_HOME")
-    expect(gems["GEM_PATH"].split(File::PATH_SEPARATOR)).to start_with("/mine").and include(*Gem.path)
+    expect(gems["GEM_PATH"].split(File::PATH_SEPARATOR)).to start_with("/mine").and include(*(Gem.path - [Gem.user_dir]))
   end
 
   it "waits for whoever holds the lock, and names them once", :aggregate_failures do
