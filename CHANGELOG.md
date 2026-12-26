@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Added
+
+- **`with-all-cores <command>`** runs a command that may keep most of the machine's cores busy, one at a time across every repository: it waits for the machine-wide `all-cores` lock, names the holder, renews the lock while the command runs, and releases it at the end. The skill tells agents when to use it.
+
 ## [5.0.1] - 2026-12-18
 
 ### Changed

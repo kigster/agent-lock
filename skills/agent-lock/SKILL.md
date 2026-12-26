@@ -1,11 +1,11 @@
 ---
 name: agent-lock
-description: Use when several agents or sub-agents write in one checkout or worktree, before creating or editing files there, when launching sub-agents that may also write files, or when `alock` or `agent-lock` answers REFUSED, HELD, STALE, AMBIGUOUS, INTERRUPTED WORK or ERROR. Use when a software factory is in use that spans more than one server, where the same repo may be checked out in different locations.
+description: Use when several agents or sub-agents write in one checkout or worktree, before creating or editing files there, when launching sub-agents that may also write files, or when `alock` or `agent-lock` answers REFUSED, HELD, STALE, AMBIGUOUS, INTERRUPTED WORK or ERROR. Use before running anything that keeps most of the machine's cores busy, such as a full test suite, a big build or a local model. Use when a software factory is in use that spans more than one server, where the same repo may be checked out in different locations.
 license: MIT
 metadata:
   version: "5.0.1"
   author: Konstantin Gredeskoul
-allowed-tools: "Bash(alock *) Bash(git:*) Bash(gh:*) Read Write"
+allowed-tools: "Bash(alock *) Bash(with-all-cores *) Bash(git:*) Bash(gh:*) Read Write"
 compatibility: Requires Ruby 4.0 or later, on macOS, Linux or Windows; `--enforce` works on macOS only
 ---
 
@@ -104,6 +104,23 @@ cd ~/src/shop && AGENT_ID=shipping-rates-7f3a alock release-all
 Write only inside what you claimed, and claim the narrowest scope that covers it. A directory means everything under it; `**` is rarely right. 
 
 Make sure to quote globs.
+
+## One command at a time that fills the machine
+
+Several agents running a full test suite or a big build at once make every one of them slower, and can lock the human out. Run anything that may keep more than half the cores busy, in any repository and of any kind, through `with-all-cores`:
+
+```bash
+with-all-cores just ci
+with-all-cores -w "suite for PR 948" cargo test --workspace
+with-all-cores -n just ci     # who holds the lock now; runs nothing
+```
+
+- It takes the machine-wide `all-cores` lock and **waits** while another command holds it, naming the holder and the reason once a minute. Waiting is normal: do not kill it, and do not run the command without it.
+- It releases the lock when the command ends, and exits with the command's own code. Never `acquire` or `release` `all-cores` yourself.
+- Nested calls are fine: a command run inside one that holds the lock starts at once.
+- Start it in the background when your shell call has a time limit, since the wait counts toward it.
+- The lock admits one command; it does not make that command modest. Keep to the number of cores minus 2, counting native threads as well as processes: eight test binaries of 16 threads each are 128.
+- Short or single-core work takes no lock.
 
 ## Reading the answer
 

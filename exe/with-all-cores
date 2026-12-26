@@ -1,0 +1,146 @@
+#!/usr/bin/env ruby
+# frozen_string_literal: true
+
+# with-all-cores — run a command that may keep most of this machine's cores
+# busy, one such command at a time.
+#
+#   with-all-cores just ci
+#   with-all-cores -w "suite for PR 948" cargo test --workspace
+#   with-all-cores -n just ci        # print who holds the lock, run nothing
+#
+# It takes the machine-wide `all-cores` lock (alock), waits while another
+# command holds it, saying who and why, and gives it back when the command ends.
+# The lock belongs to no repository and to no kind of work: whoever takes it, in
+# whatever folder, holds back everyone else who asks.
+#
+# The exit code is the command's own. A command run inside another one that
+# holds the lock starts at once (ALL_CORES_HELD). A lock left by a killed run
+# expires by itself. When alock cannot answer, the command runs unlocked, and
+# says so: the lock saves time, and must never stop the work.
+
+require "open3"
+require "optparse"
+
+# Holds the machine-wide lock around one command.
+class AllCores
+  SCOPE = "all-cores"
+  # The alock of this same gem, under this same Ruby: PATH may lead to another.
+  ALOCK = [RbConfig.ruby, "-I", File.expand_path("../lib", __dir__), File.expand_path("alock", __dir__)].freeze
+  # One fixed folder and this machine's own Redis make it one lock per machine:
+  # alock keeps a lock under the folder it is taken in.
+  HOME = File.expand_path("~")
+  STORE = ["--dir", HOME, "-u", ENV.fetch("ALL_CORES_REDIS_URL", "redis://localhost:6379")].freeze
+  TTL = 15 * 60
+  RENEW_EVERY = TTL / 3
+  RETRY_EVERY = 5
+  REPORT_EVERY = 60
+  # What rbenv and Bundler set for the caller's project would pick its Ruby for alock.
+  CLEAN = %w[RBENV_VERSION RBENV_DIR BUNDLE_GEMFILE RUBYOPT RUBYLIB].to_h { |name| [name, nil] }.freeze
+
+  def initialize(command, why:)
+    @command = command
+    @why = why || command.join(" ")
+    # Its own name per run: alock lets one name take its own lock twice.
+    @holder = "#{ENV.fetch("AGENT_ID", ENV.fetch("USER", "someone"))}-#{Process.pid}"
+  end
+
+  def run
+    return execute if ENV["ALL_CORES_HELD"]
+
+    held = wait_for_lock
+    renewal = renew if held
+    execute
+  ensure
+    renewal&.kill
+    alock("release", SCOPE) if held
+  end
+
+  def preview
+    puts alock("list").first
+    puts "would run: #{@command.join(" ")}"
+    0
+  end
+
+  private
+
+  # true once the lock is ours, false when alock could not answer.
+  def wait_for_lock
+    reported = nil
+    loop do
+      output, code = acquire
+      return true if code.zero?
+
+      if code != 1
+        warn "with-all-cores: running without the lock: #{output.strip}"
+        return false
+      end
+      if reported.nil? || now - reported >= REPORT_EVERY
+        warn "with-all-cores: waiting. #{output.strip}"
+        reported = now
+      end
+      sleep RETRY_EVERY
+    end
+  end
+
+  def renew
+    Thread.new do
+      loop do
+        sleep RENEW_EVERY
+        acquire
+      end
+    end
+  end
+
+  def acquire
+    alock("acquire", SCOPE, "#{@why} (in #{Dir.pwd})", "--ttl", TTL.to_s)
+  end
+
+  # Interrupts go to the command, and this process outlives it to release.
+  def execute
+    pid = Process.spawn({ "ALL_CORES_HELD" => "1" }, *@command)
+    previous = %w[INT TERM HUP].to_h { |name| [name, trap(name) { forward(name, pid) }] }
+    _, status = Process.wait2(pid)
+    status.exitstatus || (128 + status.termsig)
+  rescue Errno::ENOENT, Errno::EACCES => e
+    warn "with-all-cores: #{e.message}"
+    127
+  ensure
+    previous&.each { |name, handler| trap(name, handler || "DEFAULT") }
+  end
+
+  def forward(name, pid)
+    Process.kill(name, pid)
+  rescue Errno::ESRCH
+    nil
+  end
+
+  def alock(*)
+    output, status = Open3.capture2e(CLEAN.merge("AGENT_ID" => @holder), *ALOCK, *, *STORE, chdir: HOME)
+    [output, status.exitstatus || 2]
+  rescue SystemCallError => e
+    [e.message, 2]
+  end
+
+  def now = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+end
+
+if $PROGRAM_NAME == __FILE__
+  why = nil
+  preview = false
+  parser = OptionParser.new do |o|
+    o.banner = "Usage: with-all-cores [-w WHY] [-n] COMMAND [ARGUMENTS]"
+    o.on("-w", "--why WHY", "what the lock says about the run (default: the command)") { |value| why = value }
+    o.on("-n", "--dry-run", "print who holds the lock and what would run") { preview = true }
+  end
+  begin
+    command = parser.order(ARGV)
+  rescue OptionParser::ParseError => e
+    abort "#{e.message}\n#{parser}"
+  end
+  abort parser.to_s if command.empty?
+
+  # A signal before the command starts must still release the lock.
+  %w[INT TERM HUP].each { |name| trap(name) { exit 130 } }
+  all_cores = AllCores.new(command, why: why)
+  exit(preview ? all_cores.preview : all_cores.run)
+end

@@ -117,6 +117,18 @@ Three things matter, and each one fails silently if skipped:
 
 1. **Sub-agents claim even inside the orchestrator's lock.** The orchestrator's lock keeps other sessions out; only a sub-agent's own claim keeps its siblings out.
 
+### Run one heavy command at a time
+
+`with-all-cores` runs a command that may keep most of the machine's cores busy, one such command at a time, whatever repository or kind of work it belongs to:
+
+```bash
+with-all-cores just ci
+with-all-cores -w "suite for PR 948" cargo test --workspace
+with-all-cores -n just ci   # who holds the lock now; runs nothing
+```
+
+It takes a machine-wide `all-cores` lock in the local Redis (`ALL_CORES_REDIS_URL`, default `redis://localhost:6379`), waits while another command holds it, and says who and why. It renews the lock while the command runs, releases it at the end, and exits with the command's own code. A lock left by a killed run expires within 15 minutes. When `alock` cannot answer, the command runs without the lock and says so.
+
 ### Teach your agents
 
 The gem ships a skill that teaches an agent all of the above, so the rules reach the agents rather than living only in this README. Install it into the skills directory your agent reads:
