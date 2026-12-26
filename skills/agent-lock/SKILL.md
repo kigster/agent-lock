@@ -115,7 +115,7 @@ with-all-cores -w "suite for PR 948" cargo test --workspace
 with-all-cores -n just ci     # who holds the lock now; runs nothing
 ```
 
-- It takes the machine-wide `all-cores` lock and **waits** while another command holds it, naming the holder and the reason once a minute. Waiting is normal: do not kill it, and do not run the command without it.
+- It takes the one `all-cores` lock of your user on this machine and **waits** while another command holds it, naming the holder and the reason once a minute. `HELD ... by X` after `waiting for the lock` is not a refusal to act on: it is still in line. Do not kill it, and do not run the command without it.
 - It releases the lock when the command ends, and exits with the command's own code. Never `acquire` or `release` `all-cores` yourself.
 - Nested calls are fine: a command run inside one that holds the lock starts at once.
 - Start it in the background when your shell call has a time limit, since the wait counts toward it.
@@ -152,4 +152,4 @@ with-all-cores -n just ci     # who holds the lock now; runs nothing
 
 `release-all` on Redis releases your locks (and your sub-agents') in every repository on that Redis, under every key format any version wrote; `-n` previews. On the file store it covers this repository only. For a lock it deleted but could not thaw, it prints a STDERR line naming the paths, the checkout they are in (and the host, when it is another machine) and a `cd <checkout> && chflags nouchg <each file>` that clears only those files; past 200 files that command is a block from `cd` to a closing `PATHS` line, pasted whole. Report it to the human, who runs `chflags`.
 
-Needs `agent-lock` 5.0.1 or later (`alock version`) for a bare `renew` that exits 1 on nothing renewed, and for `show` reading the checkout's store; 5.0.0 for the time limit, `renew`, `--branch` on `break` and `release`, and `release-all` across repositories; the store flags, `AGENT_LOCK_REDIS_URL` and an empty `AGENT_PARENT_ID` meaning "no parent" need 4.0.0. Run `alock <command> --help` for flags.
+`with-all-cores` needs a release after 5.0.1: when the command is not found, run yours directly, one heavy command at a time. The rest needs `agent-lock` 5.0.1 or later (`alock version`) for a bare `renew` that exits 1 on nothing renewed, and for `show` reading the checkout's store; 5.0.0 for the time limit, `renew`, `--branch` on `break` and `release`, and `release-all` across repositories; the store flags, `AGENT_LOCK_REDIS_URL` and an empty `AGENT_PARENT_ID` meaning "no parent" need 4.0.0. Run `alock <command> --help` for flags.
