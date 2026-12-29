@@ -1,0 +1,216 @@
+#!/usr/bin/env ruby
+# frozen_string_literal: true
+
+# with-all-cores — run a command that may keep most of this machine's cores
+# busy, one such command at a time.
+#
+#   with-all-cores just ci
+#   with-all-cores -w "suite for PR 948" cargo test --workspace
+#   with-all-cores -n just ci        # print who holds the lock, run nothing
+#
+# It takes this user's one `all-cores` lock (alock), waits while another
+# command holds it, saying who and why, and gives it back when the command ends.
+# The lock belongs to no repository and to no kind of work: whoever takes it, in
+# whatever folder, holds back everyone else who asks.
+#
+# The exit code is the command's own. A command run inside another one that
+# holds the lock starts at once (ALL_CORES_HELD). A lock left by a killed run
+# is freed for the next command that asks. When alock cannot answer, the command
+# runs unlocked, and says so: the lock saves time, and must never stop the work.
+
+require "English"
+require "optparse"
+
+# Holds the lock around one command.
+class AllCores
+  SCOPE = "all-cores"
+  # The alock of this same gem, under this same Ruby: PATH may lead to another.
+  ALOCK = [RbConfig.ruby, "-I", File.expand_path("../lib", __dir__), File.expand_path("alock", __dir__)].freeze
+  # One fixed folder and this machine's own Redis: alock keeps a lock under the
+  # folder it is taken in, and the caller's would be a lock per repository.
+  HOME = File.expand_path("~")
+  STORE = ["--dir", HOME, "-u", ENV.fetch("ALL_CORES_REDIS_URL", "redis://localhost:6379")].freeze
+  TTL = 15 * 60
+  RENEW_EVERY = TTL / 3
+  RETRY_EVERY = 5
+  REPORT_EVERY = 60
+  # Once a holder was seen, this many failures in a row before going on without it.
+  FAILURES_ALLOWED = 5
+  # Ctrl-C reaches every process of the terminal's group: a call to alock must finish.
+  OWN_GROUP = { (Gem.win_platform? ? :new_pgroup : :pgroup) => true }.freeze
+  SIGNALS = (%w[INT TERM HUP] & Signal.list.keys).freeze
+  REFUSED = /^REFUSED\b/
+
+  def initialize(command, why:)
+    @command = command
+    @why = why || command.join(" ")
+    # Its own name per run: alock lets one name take its own lock twice.
+    @holder = "#{ENV.fetch("AGENT_ID", ENV.fetch("USER", "someone"))}-#{Process.pid}"
+    @stop = Queue.new
+  end
+
+  def run
+    exit_on_signals
+    return execute({}) if inside_a_holder?
+
+    @asked = true
+    held = wait_for_lock
+    renewal = renew if held
+    execute(held ? { "ALL_CORES_HELD" => Process.pid.to_s } : {})
+  ensure
+    # A renewal under way ends first, or it would take the lock again.
+    @stop << :now
+    renewal&.join
+    alock("release", SCOPE) if @asked
+  end
+
+  def preview
+    output, code = alock("check", SCOPE)
+    puts output.lines.grep_v(/^store:/)
+    puts "alock cannot answer: the command would run without the lock" unless code.zero? || output.match?(/^HELD\b/)
+    puts "would run: #{@command.join(" ")}"
+    0
+  end
+
+  private
+
+  # A daemon started under the lock keeps the variable after the holder is gone.
+  def inside_a_holder?
+    pid = ENV["ALL_CORES_HELD"].to_i
+    pid.positive? && Process.kill(0, pid) && true
+  rescue Errno::EPERM
+    true
+  rescue SystemCallError
+    false
+  end
+
+  # true once the lock is ours, false when alock cannot answer.
+  def wait_for_lock
+    failures_left = 1
+    loop do
+      output, code = acquire
+      return true if code.zero?
+
+      if output.match?(REFUSED)
+        failures_left = FAILURES_ALLOWED
+        report(output)
+      elsif (failures_left -= 1) < 1
+        warn "with-all-cores: running without the lock: #{output.strip}"
+        return false
+      end
+      sleep RETRY_EVERY
+    end
+  end
+
+  def report(refusal)
+    return if @reported && now - @reported < REPORT_EVERY
+
+    warn "with-all-cores: waiting for the lock.\n#{refusal.sub(/\A.*^REFUSED.*?\n/m, "").strip}"
+    @reported = now
+  end
+
+  def renew
+    Thread.new do
+      warned = false
+      until @stop.pop(timeout: RENEW_EVERY)
+        output, code = acquire
+        next if code.zero? || warned
+
+        warn "with-all-cores: the lock was not renewed, so another command may start: #{output.strip}"
+        warned = true
+      end
+    end
+  end
+
+  # The words before the reason keep one that starts with a dash from being read as an option.
+  def acquire
+    alock("acquire", SCOPE, "running #{@why} (in #{folder})", "--ttl", TTL.to_s)
+  end
+
+  def folder
+    Dir.pwd
+  rescue SystemCallError
+    "a deleted folder"
+  end
+
+  # The command runs without a shell, and this process outlives it to release.
+  def execute(environment)
+    program, *arguments = @command
+    pid = Process.spawn(environment, [program, program], *arguments)
+    pass_signals_to(pid)
+    _, status = Process.wait2(pid)
+    status.exitstatus || (128 + status.termsig)
+  rescue SystemCallError => e
+    warn "with-all-cores: #{e.message}"
+    e.is_a?(Errno::ENOENT) ? 127 : 126
+  end
+
+  # Before the command starts, a signal ends this process, and `run` releases.
+  def exit_on_signals
+    SIGNALS.each { |name| handle(name) { exit(128 + Signal.list.fetch(name)) } }
+  end
+
+  # Ctrl-C already reaches the command, which shares this terminal; a second
+  # one would tell it to quit without cleaning up.
+  def pass_signals_to(pid)
+    SIGNALS.each { |name| handle(name) { forward(name, pid) unless name == "INT" } }
+  end
+
+  # What the caller ignores stays ignored, as nohup needs.
+  def handle(name, &)
+    previous = trap(name, &)
+    trap(name, "IGNORE") if %w[IGNORE SIG_IGN].include?(previous)
+  end
+
+  def forward(name, pid)
+    Process.kill(name, pid)
+  rescue SystemCallError, ArgumentError
+    nil # it has just ended, or this system lacks the signal
+  end
+
+  # Nothing of the caller's project may choose the Ruby or the gems alock runs
+  # with. No parent: `release-all` in the caller's session would free the lock.
+  def alock(*)
+    environment = ENV.keys.grep(/\A(BUNDLER?_|RBENV_|RUBYOPT\z|RUBYLIB\z)/).to_h { |name| [name, nil] }
+    environment.update(gem_folders, "AGENT_ID" => @holder, "AGENT_PARENT_ID" => "")
+    output = IO.popen([environment, *ALOCK, *, *STORE, { chdir: HOME, err: %i[child out], **OWN_GROUP }], &:read)
+    # Under LC_ALL=C, as cron has it, a holder's reason in UTF-8 would not match anything.
+    [output.force_encoding(Encoding::UTF_8).scrub, $CHILD_STATUS.exitstatus || 2]
+  rescue SystemCallError => e
+    [e.message, 2]
+  end
+
+  # Where alock finds its gems: the caller's folders as they were before `bundle
+  # exec`, then the ones this process runs with, which may be a bundle's alone.
+  def gem_folders
+    home, path = %w[GEM_HOME GEM_PATH].map { |name| before_bundler(name) }
+    folders = [home, *path&.split(File::PATH_SEPARATOR), *Gem.default_path, *Gem.path]
+    { "GEM_HOME" => home, "GEM_PATH" => folders.compact.uniq.join(File::PATH_SEPARATOR) }
+  end
+
+  # Bundler keeps what a variable was, or a word that says it was not set.
+  def before_bundler(name)
+    value = ENV.fetch("BUNDLER_ORIG_#{name}") { ENV.fetch(name, nil) }
+    value unless value&.end_with?("INTENTIONALLY_NIL")
+  end
+
+  def now = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+end
+
+why = nil
+preview = false
+parser = OptionParser.new do |o|
+  o.banner = "Usage: with-all-cores [-w WHY] [-n] COMMAND [ARGUMENTS]"
+  o.on("-w", "--why WHY", "what the lock says about the run (default: the command)") { |value| why = value }
+  o.on("-n", "--dry-run", "print who holds the lock and what would run") { preview = true }
+end
+begin
+  command = parser.order(ARGV)
+rescue OptionParser::ParseError => e
+  abort "#{e.message}\n#{parser}"
+end
+abort parser.to_s if command.empty?
+
+# No `$PROGRAM_NAME == __FILE__` guard: RubyGems' stub loads this file.
+all_cores = AllCores.new(command, why: why)
+exit(preview ? all_cores.preview : all_cores.run)

@@ -46,7 +46,7 @@ Every command in that recording is real: `demo/play.sh` types it and runs this c
 
 ## What it is
 
-`agent-lock` is a gem with one executable, `alock` (also installed as `agent-lock`). An agent runs `alock acquire <scope>` before it writes, and learns in one reply whether anybody else is working there: who, since when, and doing what. It works for separate sessions in one checkout, for the sub-agents of a single session, the harder case, and for agents on different machines working on one branch of one repository.
+`agent-lock` is a gem with one main executable, `alock` (also installed as `agent-lock`), and a helper built on it, [`with-all-cores`](#run-one-heavy-command-at-a-time). An agent runs `alock acquire <scope>` before it writes, and learns in one reply whether anybody else is working there: who, since when, and doing what. It works for separate sessions in one checkout, for the sub-agents of a single session, the harder case, and for agents on different machines working on one branch of one repository.
 
 Git does not help here. Two agents on one branch and one working tree never produce a conflict: the second writer simply wins, and the first one's work is gone without an error anywhere. A lock stops that, but only if every writer can be named reliably, even though an agent harness runs each command in a brand new shell. Making that name stable, and keeping claims correct when several agents ask at the same moment, is most of what this gem does.
 
@@ -116,6 +116,18 @@ Three things matter, and each one fails silently if skipped:
 1. **Run `alock` in the checkout being written**, with `cd` or `--dir`. A lock in another repository protects nothing.
 
 1. **Sub-agents claim even inside the orchestrator's lock.** The orchestrator's lock keeps other sessions out; only a sub-agent's own claim keeps its siblings out.
+
+### Run one heavy command at a time
+
+`with-all-cores` runs a command that may keep most of the machine's cores busy, one such command at a time, whatever repository or kind of work it belongs to:
+
+```bash
+with-all-cores just ci
+with-all-cores -w "suite for PR 948" cargo test --workspace
+with-all-cores -n just ci   # who holds the lock now; runs nothing
+```
+
+It takes one `all-cores` lock per user account and machine, in the local Redis (`ALL_CORES_REDIS_URL`, default `redis://localhost:6379`), waits while another command holds it, and says who and why. It renews the lock while the command runs, releases it at the end, and exits with the command's own code. A lock left by a killed run goes to the next command that asks, and expires after 15 minutes at most. When `alock` cannot answer, the command runs without the lock and says so.
 
 ### Teach your agents
 
